@@ -248,3 +248,138 @@ export async function exportLocationLogs({ title, rows, filename }) {
   ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: headers.length } };
   await download(wb, filename);
 }
+
+/**
+ * One employee's attendance for a period: employee details, one row per day
+ * (date, punch in, punch out, hours, status), a TOTAL row and a summary block.
+ */
+export async function exportEmployeeAttendance({ employee, days, summary, periodLabel, generatedBy, filename }) {
+  const ExcelJS = await loadExcel();
+  const wb = newWorkbook(ExcelJS);
+  const headers = ['Date', 'Day', 'Punch In', 'Punch Out', 'Working Hours', 'Hours (decimal)', 'Status', 'Late', 'Entry', 'In Distance (m)', 'Remarks'];
+  const width = headers.length;
+  const ws = wb.addWorksheet('Attendance');
+  addTitle(
+    ws,
+    `${APP_NAME} — Employee Attendance Report`,
+    `${employee.full_name} (${employee.employee_code}) · ${periodLabel} · Generated ${formatDateTime(new Date())}${generatedBy ? ` by ${generatedBy}` : ''} · Times in IST`,
+    width,
+  );
+
+  // ── Employee details ───────────────────────────────────────────────────
+  const info = [
+    ['Employee ID', employee.employee_code, 'Department', employee.department || '—'],
+    ['Employee Name', employee.full_name, 'Designation', employee.designation || '—'],
+    ['Date of Joining', employee.date_of_joining ? formatDateKey(employee.date_of_joining) : '—', 'Phone', employee.phone || '—'],
+    ['Report Period', periodLabel, 'Status', employee.is_active ? 'Active' : 'Inactive'],
+  ];
+  const labelStyle = (cell) => {
+    cell.font = { bold: true, color: { argb: NAVY } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: LIGHT_BLUE } };
+    cell.border = { top: BORDER, bottom: BORDER, left: BORDER, right: BORDER };
+  };
+  const valueStyle = (cell) => {
+    cell.font = { bold: true };
+    cell.border = { top: BORDER, bottom: BORDER, left: BORDER, right: BORDER };
+  };
+  let rowNum = 4;
+  for (const [k1, v1, k2, v2] of info) {
+    ws.mergeCells(rowNum, 2, rowNum, 4);
+    ws.mergeCells(rowNum, 7, rowNum, 9);
+    ws.getCell(rowNum, 1).value = k1;
+    ws.getCell(rowNum, 2).value = v1;
+    ws.getCell(rowNum, 6).value = k2;
+    ws.getCell(rowNum, 7).value = v2;
+    labelStyle(ws.getCell(rowNum, 1));
+    valueStyle(ws.getCell(rowNum, 2));
+    labelStyle(ws.getCell(rowNum, 6));
+    valueStyle(ws.getCell(rowNum, 7));
+    rowNum += 1;
+  }
+
+  // ── Daily rows ─────────────────────────────────────────────────────────
+  const headerRow = rowNum + 1;
+  ws.getRow(headerRow).values = headers;
+  styleHeader(ws.getRow(headerRow));
+  ws.views = [{ state: 'frozen', ySplit: headerRow }];
+
+  const first = headerRow + 1;
+  for (const d of days) {
+    if (d.status === 'upcoming' || d.status === 'not_joined') continue;
+    const r = d.record;
+    const manual = r && (r.punch_in_source === 'admin' || r.punch_out_source === 'admin');
+    const row = ws.addRow([
+      formatDateKey(d.dateKey),
+      weekdayShort(d.dateKey),
+      r?.punch_in_at ? formatTime(r.punch_in_at) : '',
+      r?.punch_out_at ? formatTime(r.punch_out_at) : '',
+      r?.work_minutes != null ? formatDuration(r.work_minutes) : '',
+      minutesToDecimalHours(r?.work_minutes),
+      statusLabel(d),
+      r?.punch_in_at ? (d.isLate ? 'Yes' : 'No') : '',
+      r ? (manual ? 'Manual (admin)' : 'GPS') : '',
+      r?.punch_in_distance_m ?? '',
+      r?.remarks || r?.correction_reason || '',
+    ]);
+    const statusCell = row.getCell(7);
+    if (d.status === 'absent') statusCell.font = { color: { argb: 'FFBE123C' }, bold: true };
+    else if (d.isLate) statusCell.font = { color: { argb: 'FFB45309' }, bold: true };
+    else if (r?.punch_in_at) statusCell.font = { color: { argb: 'FF047857' }, bold: true };
+  }
+  const last = ws.rowCount;
+  const hasRows = last >= first;
+  if (hasRows) styleBody(ws, first);
+
+  // ── TOTAL row ──────────────────────────────────────────────────────────
+  const totalRow = ws.addRow([
+    'TOTAL',
+    '',
+    `${summary.present} days present`,
+    '',
+    formatDuration(summary.totalMinutes),
+    hasRows ? { formula: `SUM(F${first}:F${last})`, result: minutesToDecimalHours(summary.totalMinutes) ?? 0 } : 0,
+    `${summary.absent} absent · ${summary.late} late`,
+    String(summary.late),
+  ]);
+  totalRow.height = 22;
+  totalRow.eachCell({ includeEmpty: true }, (cell, col) => {
+    if (col > width) return;
+    cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } };
+    cell.border = { top: BORDER, bottom: BORDER, left: BORDER, right: BORDER };
+    cell.alignment = { vertical: 'middle' };
+  });
+
+  // ── Summary block ──────────────────────────────────────────────────────
+  ws.addRow([]);
+  const summaryTitle = ws.addRow(['SUMMARY']);
+  summaryTitle.getCell(1).font = { bold: true, size: 12, color: { argb: NAVY } };
+  const summaryRows = [
+    ['Working days', summary.workingDays],
+    ['Present days', summary.present],
+    ['Absent days', summary.absent],
+    ['Late days', summary.late],
+    ['Missing punch out', summary.missingPunchOut],
+    ['Total working hours', formatDuration(summary.totalMinutes)],
+    ['Total hours (decimal)', minutesToDecimalHours(summary.totalMinutes) ?? 0],
+    ['Average hours / day', summary.avgMinutes != null ? formatDuration(summary.avgMinutes) : '—'],
+    ['Average punch in', formatMinutesOfDay(summary.avgPunchIn)],
+    ['Average punch out', formatMinutesOfDay(summary.avgPunchOut)],
+    ['Attendance %', summary.attendancePct != null ? summary.attendancePct / 100 : '—'],
+  ];
+  for (const [label, value] of summaryRows) {
+    const row = ws.addRow([label, value]);
+    ws.mergeCells(row.number, 2, row.number, 3);
+    labelStyle(row.getCell(1));
+    valueStyle(row.getCell(2));
+    if (label === 'Attendance %' && typeof value === 'number') row.getCell(2).numFmt = '0%';
+    if (label === 'Total hours (decimal)') row.getCell(2).numFmt = '0.00';
+    row.getCell(2).alignment = { horizontal: 'left' };
+  }
+
+  ws.getColumn(6).numFmt = '0.00';
+  setColumns(ws, [20, 8, 13, 13, 14, 13, 30, 7, 15, 13, 36]);
+  if (hasRows) ws.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: headerRow, column: width } };
+
+  await download(wb, filename);
+}

@@ -19,6 +19,7 @@ import NotFound from './pages/NotFound';
 // Admin screens are split into a separate bundle.
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
 const EmployeesPage = lazy(() => import('./pages/admin/EmployeesPage'));
+const EmployeeDetailPage = lazy(() => import('./pages/admin/EmployeeDetailPage'));
 const AttendancePage = lazy(() => import('./pages/admin/AttendancePage'));
 const ReportsPage = lazy(() => import('./pages/admin/ReportsPage'));
 const LocationLogsPage = lazy(() => import('./pages/admin/LocationLogsPage'));
@@ -91,6 +92,7 @@ export default function App() {
             <Route path="/admin" element={<Portal role="admin" items={ADMIN_NAV} title="Admin Console" />}>
               <Route index element={lazyPage(AdminDashboard)} />
               <Route path="employees" element={lazyPage(EmployeesPage)} />
+              <Route path="employees/:employeeId" element={lazyPage(EmployeeDetailPage)} />
               <Route path="attendance" element={lazyPage(AttendancePage)} />
               <Route path="reports" element={lazyPage(ReportsPage)} />
               <Route path="location-logs" element={lazyPage(LocationLogsPage)} />

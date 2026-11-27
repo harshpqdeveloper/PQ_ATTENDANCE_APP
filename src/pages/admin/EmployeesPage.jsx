@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { KeyRound, Mail, Pencil, Phone, Power, UserPlus, Users } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ChevronRight, Eye, KeyRound, Mail, Pencil, Phone, Power, UserPlus, Users } from 'lucide-react';
 import { useEmployees, matchesEmployee } from '../../hooks/useEmployees';
 import { Card } from '../../components/ui/Card';
 import { Button, IconButton } from '../../components/ui/Button';
@@ -12,6 +13,8 @@ import { formatDateKey } from '../../lib/time';
 
 export default function EmployeesPage() {
   const { employees, status, error, reload, setEmployees } = useEmployees();
+  const navigate = useNavigate();
+  const openDetail = (e) => navigate(`/admin/employees/${e.id}`);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('active');
   const [formOpen, setFormOpen] = useState(false);
@@ -54,7 +57,7 @@ export default function EmployeesPage() {
       <PageHeader
         eyebrow="Management"
         title="Employees"
-        subtitle="Add team members, update details, reset passwords and control access."
+        subtitle="Select an employee to see their full attendance and export it to Excel."
         actions={<Button icon={UserPlus} onClick={openCreate}>Add employee</Button>}
       />
 
@@ -97,8 +100,12 @@ export default function EmployeesPage() {
                 </thead>
                 <tbody>
                   {list.map((e) => (
-                    <tr key={e.id} className={e.is_active ? '' : 'opacity-60'}>
-                      <td><EmployeeCell employee={e} /></td>
+                    <tr key={e.id} onClick={() => openDetail(e)} className={`cursor-pointer ${e.is_active ? '' : 'opacity-60'}`}>
+                      <td>
+                        <Link to={`/admin/employees/${e.id}`} onClick={(ev) => ev.stopPropagation()} className="block rounded-lg">
+                          <EmployeeCell employee={e} />
+                        </Link>
+                      </td>
                       <td>
                         <p className="font-medium text-slate-800">{e.department || '—'}</p>
                         <p className="text-xs text-slate-500">{e.designation || ''}</p>
@@ -116,7 +123,8 @@ export default function EmployeesPage() {
                         </div>
                       </td>
                       <td>
-                        <div className="flex justify-end gap-0.5">
+                        <div className="flex justify-end gap-0.5" onClick={(ev) => ev.stopPropagation()}>
+                          <IconButton icon={Eye} label="View attendance & export" tone="brand" onClick={() => openDetail(e)} />
                           <IconButton icon={Pencil} label="Edit details" onClick={() => openEdit(e)} />
                           <IconButton icon={KeyRound} label="Reset password" tone="brand" onClick={() => setResetting(e)} />
                           <IconButton icon={Power} label={e.is_active ? 'Deactivate' : 'Activate'} tone={e.is_active ? 'danger' : 'success'} onClick={() => setStatusTarget(e)} />
@@ -131,7 +139,7 @@ export default function EmployeesPage() {
             <MobileList>
               {list.map((e) => (
                 <li key={e.id} className={`px-4 py-4 ${e.is_active ? '' : 'opacity-70'}`}>
-                  <div className="flex items-center gap-3">
+                  <Link to={`/admin/employees/${e.id}`} className="flex items-center gap-3">
                     <Avatar name={e.full_name} />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold text-navy-950">{e.full_name}</p>
@@ -141,7 +149,8 @@ export default function EmployeesPage() {
                       </p>
                     </div>
                     <Badge tone={e.is_active ? 'green' : 'slate'} dot>{e.is_active ? 'Active' : 'Inactive'}</Badge>
-                  </div>
+                    <ChevronRight className="size-4 shrink-0 text-slate-300" />
+                  </Link>
                   {(e.phone || !e.user_id) && (
                     <div className="mt-2 flex flex-wrap items-center gap-2 pl-[52px] text-xs text-slate-500">
                       {e.phone && <span className="flex items-center gap-1"><Phone className="size-3" />{e.phone}</span>}

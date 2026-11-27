@@ -57,10 +57,15 @@ export function holidayMapOf(holidays) {
 
 /** Day-by-day breakdown of one month for one employee. */
 export function buildMonthDays({ monthKey, todayKey, records, settings, holidays, employee }) {
+  return buildDaysForKeys({ dateKeys: monthRange(monthKey).days, todayKey, records, settings, holidays, employee });
+}
+
+/** Day-by-day breakdown of any list of date keys for one employee. */
+export function buildDaysForKeys({ dateKeys, todayKey, records, settings, holidays, employee }) {
   const byDate = new Map((records ?? []).map((r) => [r.attendance_date, r]));
   const holidayMap = holidayMapOf(holidays);
   const joinKey = joinDateKey(employee);
-  return monthRange(monthKey).days.map((dateKey) => ({
+  return dateKeys.map((dateKey) => ({
     dateKey,
     ...dayStatus({ dateKey, todayKey, record: byDate.get(dateKey), settings, holidayMap, joinKey }),
   }));
