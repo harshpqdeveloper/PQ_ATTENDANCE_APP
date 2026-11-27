@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarPlus, ClipboardList, FileSpreadsheet, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { AlarmClock, CalendarPlus, ClipboardList, FileSpreadsheet, Hourglass, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useOffice } from '../../context/OfficeContext';
 import { useToast } from '../../context/ToastContext';
 import { matchesEmployee, useEmployees } from '../../hooks/useEmployees';
 import { Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
-import { Input, Select } from '../../components/ui/Field';
-import { Alert, EmptyState, ErrorState, PageLoader } from '../../components/ui/Feedback';
-import { EmployeeCell, PageHeader, SegmentedControl, TableWrap } from '../../components/ui/Layout';
+import { Button, IconButton } from '../../components/ui/Button';
+import { Input, SearchInput, Select } from '../../components/ui/Field';
+import { Alert, EmptyState, ErrorState, InlineLoader, PageLoader } from '../../components/ui/Feedback';
+import { Avatar, EmployeeCell, MobileList, PageHeader, SegmentedControl, TableWrap } from '../../components/ui/Layout';
 import { MonthPicker } from '../../components/attendance/MonthPicker';
-import { DayStatusBadges, SourceTag } from '../../components/attendance/StatusBadges';
+import { DateBlock, DayStatusBadges, SourceTag } from '../../components/attendance/StatusBadges';
 import { AttendanceEditModal, DeleteAttendanceModal } from '../../components/admin/AttendanceModals';
 import { dayStatus, holidayMapOf, joinDateKey } from '../../lib/attendance';
 import { formatDistance } from '../../lib/geo';
@@ -18,6 +18,22 @@ import { errorMessage } from '../../lib/errors';
 import { addDays, dateKeysBetween, formatDateKey, formatDuration, formatTime, monthLabel, monthRange, weekdayShort } from '../../lib/time';
 
 const MAX_RANGE_DAYS = 93;
+
+function SummaryChip({ icon: Icon, label, value, tone }) {
+  const tones = {
+    navy: 'bg-navy-50 text-navy-700 ring-navy-100',
+    blue: 'bg-brand-50 text-brand-700 ring-brand-100',
+    amber: 'bg-amber-50 text-amber-700 ring-amber-100',
+    red: 'bg-rose-50 text-rose-700 ring-rose-100',
+  };
+  return (
+    <div className={`flex items-center gap-2.5 rounded-xl px-3 py-2 ring-1 ring-inset ${tones[tone]}`}>
+      <Icon className="size-4 shrink-0" />
+      <span className="text-xs font-medium">{label}</span>
+      <span className="ml-auto font-display text-sm font-extrabold tabular-nums">{value}</span>
+    </div>
+  );
+}
 
 export default function AttendancePage() {
   const { settings, holidays, todayKey } = useOffice();
@@ -81,15 +97,12 @@ export default function AttendancePage() {
 
   const rows = useMemo(() => {
     const holidayMap = holidayMapOf(holidays);
-    const list = records.map((record) => {
-      const employee = byId.get(record.employee_id);
-      return {
-        key: record.id,
-        employee,
-        dateKey: record.attendance_date,
-        ...dayStatus({ dateKey: record.attendance_date, todayKey: today, record, settings, holidayMap, joinKey: null }),
-      };
-    });
+    const list = records.map((record) => ({
+      key: record.id,
+      employee: byId.get(record.employee_id),
+      dateKey: record.attendance_date,
+      ...dayStatus({ dateKey: record.attendance_date, todayKey: today, record, settings, holidayMap, joinKey: null }),
+    }));
     if (mode === 'day') {
       const present = new Set(records.map((r) => r.employee_id));
       for (const employee of employees) {
@@ -146,53 +159,63 @@ export default function AttendancePage() {
     }
   };
 
-  const onSaved = () => {
-    setEditState(null);
-    load();
-  };
-
   if (empStatus === 'loading') return <PageLoader />;
   if (empStatus === 'error') return <Card><ErrorState error={empError} /></Card>;
+
+  const rowActions = (r, mobile = false) =>
+    r.record ? (
+      mobile ? (
+        <div className="flex gap-2">
+          <Button variant="secondary" size="xs" icon={Pencil} onClick={() => setEditState({ record: r.record })}>Edit</Button>
+          <Button variant="secondary" size="xs" icon={Trash2} className="text-rose-600" onClick={() => setDeleting(r.record)} aria-label="Delete record" />
+        </div>
+      ) : (
+        <div className="flex justify-end gap-0.5">
+          <IconButton icon={Pencil} label="Correct attendance" onClick={() => setEditState({ record: r.record })} />
+          <IconButton icon={Trash2} label="Delete record" tone="danger" onClick={() => setDeleting(r.record)} />
+        </div>
+      )
+    ) : (
+      <Button variant="soft" size="xs" icon={Plus} onClick={() => setEditState({ employee: r.employee, dateKey: r.dateKey })}>Add</Button>
+    );
 
   return (
     <div>
       <PageHeader
+        eyebrow="Management"
         title="Attendance records"
-        subtitle="Search, filter, correct missed punches and export. Every change requires a reason and is audited."
+        subtitle="Search, filter, correct missed punches and export. Every change needs a reason and is audited."
         actions={
           <>
             <Button variant="secondary" icon={FileSpreadsheet} loading={exporting} onClick={exportExcel}>Export Excel</Button>
-            <Button icon={CalendarPlus} onClick={() => setEditState({ dateKey: mode === 'day' ? day : today })}>Add missed attendance</Button>
+            <Button icon={CalendarPlus} onClick={() => setEditState({ dateKey: mode === 'day' ? day : today })}>Add missed punch</Button>
           </>
         }
       />
 
       <Card>
-        <div className="space-y-4 border-b border-slate-100 p-4">
+        <div className="space-y-4 border-b border-slate-100 p-4 sm:p-5">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-            <div className="flex flex-wrap items-end gap-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
               <SegmentedControl
                 value={mode}
                 onChange={(m) => { setMode(m); if (m !== 'day' && statusFilter === 'absent') setStatusFilter('all'); }}
-                options={[{ value: 'day', label: 'Day' }, { value: 'month', label: 'Month' }, { value: 'range', label: 'Date range' }]}
+                options={[{ value: 'day', label: 'Day' }, { value: 'month', label: 'Month' }, { value: 'range', label: 'Range' }]}
               />
               {mode === 'day' && (
-                <Input type="date" value={day} max={today} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="Date" className="w-44" />
+                <Input type="date" value={day} max={today} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="Date" fieldClassName="sm:w-48" />
               )}
-              {mode === 'month' && <MonthPicker value={month} onChange={setMonth} max={today.slice(0, 7)} />}
+              {mode === 'month' && <MonthPicker value={month} onChange={setMonth} max={today.slice(0, 7)} className="w-full sm:w-auto" />}
               {mode === 'range' && (
-                <div className="flex items-end gap-2">
-                  <Input type="date" label="From" value={range.from} max={today} onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} className="w-40" />
-                  <Input type="date" label="To" value={range.to} max={today} onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} className="w-40" />
+                <div className="grid grid-cols-2 gap-2">
+                  <Input type="date" label="From" value={range.from} max={today} onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} />
+                  <Input type="date" label="To" value={range.to} max={today} onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} />
                 </div>
               )}
             </div>
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="relative w-full sm:w-60">
-                <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
-                <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Employee ID or name" className="input pl-9" aria-label="Search by employee" />
-              </div>
-              <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Status filter" className="w-48">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:items-end">
+              <SearchInput value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Employee ID or name" className="lg:w-60" aria-label="Search by employee" />
+              <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Status filter" fieldClassName="lg:w-52">
                 <option value="all">All statuses</option>
                 <option value="present">Present</option>
                 <option value="late">Late</option>
@@ -203,72 +226,88 @@ export default function AttendancePage() {
             </div>
           </div>
           {rangeError && <Alert tone="warning">{rangeError}</Alert>}
-          <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-slate-500">
-            <span><b className="text-navy-950 tabular-nums">{totals.records}</b> records</span>
-            <span><b className="text-navy-950 tabular-nums">{formatDuration(totals.minutes)}</b> total working hours</span>
-            <span><b className="text-amber-600 tabular-nums">{totals.late}</b> late</span>
-            <span><b className="text-rose-600 tabular-nums">{totals.missing}</b> missing punch out</span>
-            <span className="text-slate-400">· {period.label}</span>
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            <SummaryChip icon={ClipboardList} label="Records" value={totals.records} tone="navy" />
+            <SummaryChip icon={Hourglass} label="Total hours" value={formatDuration(totals.minutes)} tone="blue" />
+            <SummaryChip icon={AlarmClock} label="Late" value={totals.late} tone="amber" />
+            <SummaryChip icon={TriangleAlert} label="No punch out" value={totals.missing} tone="red" />
           </div>
+          <p className="text-xs font-medium text-slate-400">Showing {period.label}</p>
         </div>
 
         {status === 'error' ? (
           <ErrorState error={error} onRetry={load} />
         ) : status === 'loading' ? (
-          <PageLoader />
+          <InlineLoader />
         ) : filtered.length === 0 ? (
           <EmptyState icon={ClipboardList} title="No attendance found" description="Try another date, month or filter." />
         ) : (
-          <TableWrap>
-            <table className="table-modern">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Employee</th>
-                  <th>Punch In</th>
-                  <th>Punch Out</th>
-                  <th>Hours</th>
-                  <th>GPS (in / out)</th>
-                  <th>Status</th>
-                  <th className="text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((r) => (
-                  <tr key={r.key}>
-                    <td>
-                      <p className="font-medium text-slate-900">{formatDateKey(r.dateKey)}</p>
-                      <p className="text-xs text-slate-500">{weekdayShort(r.dateKey)}</p>
-                    </td>
-                    <td><EmployeeCell employee={r.employee} /></td>
-                    <td className="tabular-nums">
-                      {r.record ? <>{formatTime(r.record.punch_in_at)}<SourceTag source={r.record.punch_in_source} /></> : '—'}
-                    </td>
-                    <td className="tabular-nums">
-                      {r.record?.punch_out_at ? <>{formatTime(r.record.punch_out_at)}<SourceTag source={r.record.punch_out_source} /></> : '—'}
-                    </td>
-                    <td className="font-medium tabular-nums">{r.record?.work_minutes != null ? formatDuration(r.record.work_minutes) : '—'}</td>
-                    <td className="text-xs text-slate-500 tabular-nums">
-                      {r.record ? `${formatDistance(r.record.punch_in_distance_m)} / ${formatDistance(r.record.punch_out_distance_m)}` : '—'}
-                    </td>
-                    <td><DayStatusBadges day={r} /></td>
-                    <td>
-                      <div className="flex justify-end gap-1">
-                        {r.record ? (
-                          <>
-                            <Button variant="ghost" size="xs" icon={Pencil} onClick={() => setEditState({ record: r.record })}>Edit</Button>
-                            <Button variant="ghost" size="xs" icon={Trash2} className="text-rose-600 hover:bg-rose-50 hover:text-rose-700" onClick={() => setDeleting(r.record)} aria-label="Delete record" />
-                          </>
-                        ) : (
-                          <Button variant="soft" size="xs" icon={Plus} onClick={() => setEditState({ employee: r.employee, dateKey: r.dateKey })}>Add</Button>
-                        )}
-                      </div>
-                    </td>
+          <>
+            <TableWrap className="hidden md:block">
+              <table className="table-modern">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Employee</th>
+                    <th>Punch In</th>
+                    <th>Punch Out</th>
+                    <th>Hours</th>
+                    <th>GPS (in / out)</th>
+                    <th>Status</th>
+                    <th className="text-right">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </TableWrap>
+                </thead>
+                <tbody>
+                  {filtered.map((r) => (
+                    <tr key={r.key}>
+                      <td>
+                        <p className="font-semibold text-slate-900">{formatDateKey(r.dateKey)}</p>
+                        <p className="text-xs text-slate-500">{weekdayShort(r.dateKey)}</p>
+                      </td>
+                      <td><EmployeeCell employee={r.employee} /></td>
+                      <td className="font-medium tabular-nums">{r.record ? <>{formatTime(r.record.punch_in_at)}<SourceTag source={r.record.punch_in_source} /></> : '—'}</td>
+                      <td className="font-medium tabular-nums">{r.record?.punch_out_at ? <>{formatTime(r.record.punch_out_at)}<SourceTag source={r.record.punch_out_source} /></> : '—'}</td>
+                      <td className="font-semibold text-navy-950 tabular-nums">{r.record?.work_minutes != null ? formatDuration(r.record.work_minutes) : '—'}</td>
+                      <td className="text-xs text-slate-500 tabular-nums">
+                        {r.record ? `${formatDistance(r.record.punch_in_distance_m)} / ${formatDistance(r.record.punch_out_distance_m)}` : '—'}
+                      </td>
+                      <td><DayStatusBadges day={r} /></td>
+                      <td className="text-right">{rowActions(r)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableWrap>
+
+            <MobileList>
+              {filtered.map((r) => (
+                <li key={r.key} className="px-4 py-4">
+                  <div className="flex items-center gap-3">
+                    {mode === 'day' ? <Avatar name={r.employee?.full_name} /> : <DateBlock dateKey={r.dateKey} highlight={r.dateKey === today} />}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold text-navy-950">{r.employee?.full_name ?? 'Unknown'}</p>
+                      <p className="truncate text-xs text-slate-500">
+                        <span className="font-mono">{r.employee?.employee_code}</span>
+                        {mode !== 'day' && ` · ${formatDateKey(r.dateKey)}`}
+                      </p>
+                    </div>
+                    <DayStatusBadges day={r} compact />
+                  </div>
+                  <div className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2.5 ring-1 ring-slate-200/60">
+                    {r.record ? (
+                      <p className="min-w-0 truncate text-sm font-semibold text-navy-950 tabular-nums">
+                        {formatTime(r.record.punch_in_at)} <span className="text-slate-300">→</span> {formatTime(r.record.punch_out_at)}
+                        <span className="ml-2 text-xs font-medium text-slate-500">{r.record.work_minutes != null ? formatDuration(r.record.work_minutes) : ''}</span>
+                      </p>
+                    ) : (
+                      <p className="text-sm text-slate-500">No punch recorded</p>
+                    )}
+                    {rowActions(r, true)}
+                  </div>
+                </li>
+              ))}
+            </MobileList>
+          </>
         )}
       </Card>
 
@@ -279,7 +318,10 @@ export default function AttendancePage() {
         dateKey={editState?.dateKey}
         employees={employees}
         onClose={() => setEditState(null)}
-        onSaved={onSaved}
+        onSaved={() => {
+          setEditState(null);
+          load();
+        }}
       />
       <DeleteAttendanceModal
         record={deleting}

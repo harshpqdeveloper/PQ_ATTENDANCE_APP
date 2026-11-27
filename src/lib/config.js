@@ -1,7 +1,6 @@
 import { DEFAULT_EMPLOYEE_EMAIL_DOMAIN } from '../../shared/identity.js';
 
 export const APP_NAME = 'PQ ATTENDANCE';
-export const COMPANY_NAME = 'M. Suresh Jewellery Pvt. Ltd.';
 export const OFFICE_ADDRESS = 'SEEPZ, Andheri East, Mumbai, Maharashtra 400096, India';
 export const TIMEZONE = 'Asia/Kolkata';
 export const IST_OFFSET = '+05:30';

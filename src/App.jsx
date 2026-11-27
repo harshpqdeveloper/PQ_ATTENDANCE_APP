@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import {
-  BarChart3, ClipboardList, History, LayoutDashboard, MapPinned, ScrollText, Settings, Users,
+  BarChart3, CalendarDays, ClipboardList, Home, LayoutDashboard, MapPinned, ScrollText, Settings, UserRound, Users,
 } from 'lucide-react';
 import { AuthProvider } from './context/AuthContext';
 import { OfficeProvider, useOffice } from './context/OfficeContext';
@@ -13,6 +13,7 @@ import EmployeeLogin from './pages/auth/EmployeeLogin';
 import AdminLogin from './pages/auth/AdminLogin';
 import EmployeeDashboard from './pages/employee/EmployeeDashboard';
 import EmployeeHistory from './pages/employee/EmployeeHistory';
+import EmployeeProfile from './pages/employee/EmployeeProfile';
 import NotFound from './pages/NotFound';
 
 // Admin screens are split into a separate bundle.
@@ -25,18 +26,19 @@ const AuditLogsPage = lazy(() => import('./pages/admin/AuditLogsPage'));
 const SettingsPage = lazy(() => import('./pages/admin/SettingsPage'));
 
 const EMPLOYEE_NAV = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/history', label: 'Attendance History', icon: History },
+  { to: '/', label: 'Dashboard', mobileLabel: 'Home', icon: Home, end: true, group: 'Attendance', mobile: true },
+  { to: '/history', label: 'Attendance History', mobileLabel: 'History', icon: CalendarDays, group: 'Attendance', mobile: true },
+  { to: '/profile', label: 'My Profile', mobileLabel: 'Profile', icon: UserRound, group: 'Account', mobile: true },
 ];
 
 const ADMIN_NAV = [
-  { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/admin/employees', label: 'Employees', icon: Users },
-  { to: '/admin/attendance', label: 'Attendance', icon: ClipboardList },
-  { to: '/admin/reports', label: 'Reports', icon: BarChart3 },
-  { to: '/admin/location-logs', label: 'Location Logs', icon: MapPinned },
-  { to: '/admin/audit-logs', label: 'Audit Log', icon: ScrollText },
-  { to: '/admin/settings', label: 'Settings', icon: Settings },
+  { to: '/admin', label: 'Dashboard', mobileLabel: 'Home', icon: LayoutDashboard, end: true, group: 'Overview', mobile: true },
+  { to: '/admin/employees', label: 'Employees', mobileLabel: 'Staff', icon: Users, group: 'Management', mobile: true },
+  { to: '/admin/attendance', label: 'Attendance', icon: ClipboardList, group: 'Management', mobile: true },
+  { to: '/admin/reports', label: 'Reports', icon: BarChart3, group: 'Insights', mobile: true },
+  { to: '/admin/location-logs', label: 'Location Logs', icon: MapPinned, group: 'Insights' },
+  { to: '/admin/audit-logs', label: 'Audit Log', icon: ScrollText, group: 'Insights' },
+  { to: '/admin/settings', label: 'Settings', icon: Settings, group: 'System' },
 ];
 
 /** Waits for office settings + server clock before rendering the portal. */
@@ -45,7 +47,7 @@ function OfficeGate({ children }) {
   if (status === 'loading') return <FullScreenLoader />;
   if (status === 'error') {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#f6f8fc] p-6">
+      <div className="flex min-h-dvh items-center justify-center bg-canvas p-6">
         <ErrorState error={error} onRetry={() => window.location.reload()} />
       </div>
     );
@@ -83,6 +85,7 @@ export default function App() {
             <Route element={<Portal role="employee" items={EMPLOYEE_NAV} title="Employee Portal" />}>
               <Route index element={<EmployeeDashboard />} />
               <Route path="history" element={<EmployeeHistory />} />
+              <Route path="profile" element={<EmployeeProfile />} />
             </Route>
 
             <Route path="/admin" element={<Portal role="admin" items={ADMIN_NAV} title="Admin Console" />}>

@@ -6,6 +6,7 @@ const TONES = {
   navy: 'bg-navy-900 text-white ring-navy-900',
   violet: 'bg-violet-50 text-violet-700 ring-violet-600/15',
   slate: 'bg-slate-100 text-slate-600 ring-slate-500/15',
+  glass: 'bg-white/10 text-white ring-white/20 backdrop-blur',
   none: 'bg-transparent text-slate-400 ring-transparent',
 };
 
@@ -17,13 +18,14 @@ const DOTS = {
   navy: 'bg-brand-300',
   violet: 'bg-violet-500',
   slate: 'bg-slate-400',
+  glass: 'bg-emerald-400',
   none: 'bg-slate-300',
 };
 
 export function Badge({ tone = 'slate', dot = false, pulse = false, className = '', children }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset ${TONES[tone] ?? TONES.slate} ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] leading-none font-semibold whitespace-nowrap ring-1 ring-inset ${TONES[tone] ?? TONES.slate} ${className}`}
     >
       {dot && (
         <span className="relative flex size-1.5">

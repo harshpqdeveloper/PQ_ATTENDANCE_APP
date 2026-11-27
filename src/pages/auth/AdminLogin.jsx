@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { AlertCircle, ArrowRight, Mail, ShieldCheck } from 'lucide-react';
 import { AuthLayout } from './AuthLayout';
-import { PasswordInput } from './PasswordInput';
+import { AuthInput, PasswordInput } from './PasswordInput';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Feedback';
 import { useAuth } from '../../context/AuthContext';
@@ -51,17 +51,14 @@ export default function AdminLogin() {
 
   return (
     <AuthLayout
-      title="Administrator sign in"
-      subtitle="Restricted area. All administrative actions are audited."
-      badge={
-        <span className="mb-5 inline-flex items-center gap-1.5 rounded-full bg-navy-900 px-3 py-1 text-xs font-semibold text-white">
-          <ShieldCheck className="size-3.5 text-brand-300" /> Admin Console
-        </span>
-      }
+      portal="admin"
+      title="Admin Console"
+      subtitle="Restricted area. Every administrative action is recorded in the audit log."
       footer={
-        <Link to="/login" className="inline-flex items-center gap-1.5 text-sm font-semibold text-navy-700 hover:text-brand-600">
-          <ArrowLeft className="size-3.5" /> Back to employee login
-        </Link>
+        <p className="flex items-start gap-2.5 text-sm text-slate-500">
+          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-brand-500" />
+          Access is limited to authorised administrators of your organisation.
+        </p>
       }
     >
       <form onSubmit={onSubmit} className="space-y-5" noValidate>
@@ -70,22 +67,22 @@ export default function AdminLogin() {
             {error}
           </Alert>
         )}
-        <div>
-          <label htmlFor="admin-email" className="mb-1.5 block text-sm font-medium text-slate-700">Email address</label>
-          <input
-            id="admin-email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            autoComplete="username"
-            placeholder="admin@company.com"
-            className="input h-12"
-            maxLength={254}
-            autoFocus
-          />
-        </div>
+        <AuthInput
+          id="admin-email"
+          label="Email address"
+          icon={Mail}
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="admin@company.com"
+          maxLength={254}
+          autoFocus
+        />
         <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" maxLength={72} />
-        <Button type="submit" size="lg" className="w-full" loading={submitting} iconRight={ArrowRight}>
+        <Button type="submit" variant="primary" size="lg" className="w-full" loading={submitting} iconRight={ArrowRight}>
           {submitting ? 'Signing in…' : 'Sign in to Admin Console'}
         </Button>
       </form>

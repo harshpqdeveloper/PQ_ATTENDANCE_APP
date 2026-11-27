@@ -154,7 +154,7 @@ export function EmployeeFormModal({ open, employee, onClose, onSaved }) {
         </>
       }
     >
-      <form id="employee-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
+      <form id="employee-form" onSubmit={submit} className="grid grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
         {serverError && <Alert tone="error" className="sm:col-span-2">{serverError}</Alert>}
         <Input
           label="Employee ID"

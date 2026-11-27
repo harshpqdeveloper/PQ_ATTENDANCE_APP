@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowRight, IdCard, ShieldCheck } from 'lucide-react';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { AlertCircle, ArrowRight, IdCard, LifeBuoy } from 'lucide-react';
 import { AuthLayout } from './AuthLayout';
-import { PasswordInput } from './PasswordInput';
+import { AuthInput, PasswordInput } from './PasswordInput';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Feedback';
 import { useAuth } from '../../context/AuthContext';
@@ -36,6 +36,8 @@ export default function EmployeeLogin() {
   if (!submitting && status === 'ready' && session && employee?.is_active) {
     return <Navigate to={from} replace />;
   }
+
+  const isEmail = employeeId.includes('@');
 
   const onSubmit = async (e) => {
     e.preventDefault();
@@ -71,20 +73,14 @@ export default function EmployeeLogin() {
 
   return (
     <AuthLayout
-      title="Employee sign in"
-      subtitle="Use the Employee ID and password provided by your administrator."
-      badge={
-        <span className="mb-5 inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700 ring-1 ring-brand-200">
-          <IdCard className="size-3.5" /> Employee Portal
-        </span>
-      }
+      portal="employee"
+      title="Welcome back"
+      subtitle="Sign in with the Employee ID and password provided by your administrator."
       footer={
-        <div className="space-y-3 text-sm">
-          <p className="text-slate-500">Forgot your password? Ask your administrator to reset it.</p>
-          <Link to="/admin/login" className="inline-flex items-center gap-1.5 font-semibold text-navy-700 hover:text-brand-600">
-            <ShieldCheck className="size-4" /> Administrator login <ArrowRight className="size-3.5" />
-          </Link>
-        </div>
+        <p className="flex items-start gap-2.5 text-sm text-slate-500">
+          <LifeBuoy className="mt-0.5 size-4 shrink-0 text-brand-500" />
+          Forgot your password? Ask your administrator to reset it for you.
+        </p>
       }
     >
       <form onSubmit={onSubmit} className="space-y-5" noValidate>
@@ -93,23 +89,23 @@ export default function EmployeeLogin() {
             {error}
           </Alert>
         )}
-        <div>
-          <label htmlFor="employee-id" className="mb-1.5 block text-sm font-medium text-slate-700">Employee ID</label>
-          <input
-            id="employee-id"
-            value={employeeId}
-            onChange={(e) => setEmployeeId(e.target.value.toUpperCase())}
-            autoComplete="username"
-            autoCapitalize="characters"
-            spellCheck={false}
-            placeholder="e.g. PQ001"
-            className="input h-12 font-mono tracking-wider uppercase placeholder:font-sans placeholder:tracking-normal placeholder:normal-case"
-            maxLength={64}
-            autoFocus
-          />
-        </div>
+        <AuthInput
+          id="employee-id"
+          label="Employee ID"
+          icon={IdCard}
+          value={employeeId}
+          // Employee IDs are upper-case; leave e-mail addresses as typed.
+          onChange={(e) => setEmployeeId(e.target.value.includes('@') ? e.target.value : e.target.value.toUpperCase())}
+          autoComplete="username"
+          autoCapitalize={isEmail ? 'none' : 'characters'}
+          spellCheck={false}
+          placeholder="e.g. PQ001"
+          className={isEmail ? '' : 'font-semibold tracking-wider placeholder:font-normal placeholder:tracking-normal'}
+          maxLength={64}
+          autoFocus
+        />
         <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" maxLength={72} />
-        <Button type="submit" size="lg" className="w-full" loading={submitting} iconRight={ArrowRight}>
+        <Button type="submit" variant="primary" size="lg" className="w-full" loading={submitting} iconRight={ArrowRight}>
           {submitting ? 'Signing in…' : 'Sign in'}
         </Button>
       </form>

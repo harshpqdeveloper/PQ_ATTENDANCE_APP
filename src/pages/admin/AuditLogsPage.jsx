@@ -1,24 +1,30 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, ScrollText } from 'lucide-react';
+import { ArrowRight, Building2, CalendarHeart, ClipboardList, ScrollText, UserRound } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useOffice } from '../../context/OfficeContext';
 import { useEmployees } from '../../hooks/useEmployees';
 import { Card } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Input, Select } from '../../components/ui/Field';
-import { Alert, EmptyState, ErrorState, PageLoader } from '../../components/ui/Feedback';
+import { Alert, EmptyState, ErrorState, InlineLoader } from '../../components/ui/Feedback';
 import { PageHeader } from '../../components/ui/Layout';
 import { addDays, formatDateKey, formatDateTime, formatDuration, formatTime, istDateKey } from '../../lib/time';
 
 const ACTION_TONES = { create: 'green', update: 'blue', delete: 'red', activate: 'green', deactivate: 'red', password_reset: 'amber' };
-const ENTITY_LABELS = { attendance: 'Attendance', employee: 'Employee', office_settings: 'Office settings', holiday: 'Holiday' };
+const ENTITY = {
+  attendance: { label: 'Attendance', icon: ClipboardList, cls: 'bg-brand-50 text-brand-600 ring-brand-100' },
+  employee: { label: 'Employee', icon: UserRound, cls: 'bg-violet-50 text-violet-600 ring-violet-100' },
+  office_settings: { label: 'Office settings', icon: Building2, cls: 'bg-amber-50 text-amber-600 ring-amber-100' },
+  holiday: { label: 'Holiday', icon: CalendarHeart, cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
+};
 const IGNORED_KEYS = new Set(['updated_at', 'created_at', 'id', 'corrected_at', 'corrected_by', 'correction_reason', 'is_corrected', 'updated_by', 'user_id', 'employee_id', 'created_by']);
 const LABELS = {
   punch_in_at: 'Punch In', punch_out_at: 'Punch Out', work_minutes: 'Working time', is_late: 'Late', remarks: 'Remarks',
   punch_in_source: 'In source', punch_out_source: 'Out source', full_name: 'Name', employee_code: 'Employee ID', is_active: 'Active',
   radius_m: 'Radius (m)', max_accuracy_m: 'Max accuracy (m)', max_location_age_s: 'Max location age (s)', latitude: 'Latitude',
   longitude: 'Longitude', work_start_time: 'Work start', work_end_time: 'Work end', late_grace_minutes: 'Grace (min)',
-  weekly_off_days: 'Weekly offs', holiday_date: 'Date', name: 'Name', date_of_joining: 'Joined',
+  weekly_off_days: 'Weekly offs', holiday_date: 'Date', name: 'Name', date_of_joining: 'Joined', office_name: 'Office name',
+  company_name: 'Company name', address: 'Address', department: 'Department', designation: 'Designation', phone: 'Phone', email: 'Email',
 };
 
 function display(key, value) {
@@ -45,11 +51,11 @@ function Changes({ entry }) {
   return (
     <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
       {changed.slice(0, 12).map((k) => (
-        <div key={k} className="flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs ring-1 ring-slate-100">
+        <div key={k} className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-xl bg-slate-50 px-3 py-2 text-xs ring-1 ring-slate-200/60">
           <span className="font-semibold text-slate-600">{LABELS[k] ?? k}:</span>
           {entry.action !== 'create' && <span className="text-rose-600 line-through decoration-rose-300">{display(k, oldD[k])}</span>}
           {entry.action !== 'create' && entry.action !== 'delete' && <ArrowRight className="size-3 text-slate-400" />}
-          {entry.action !== 'delete' && <span className="font-medium text-emerald-700">{display(k, newD[k])}</span>}
+          {entry.action !== 'delete' && <span className="font-semibold text-emerald-700">{display(k, newD[k])}</span>}
         </div>
       ))}
     </div>
@@ -104,13 +110,13 @@ export default function AuditLogsPage() {
 
   return (
     <div>
-      <PageHeader title="Audit log" subtitle="Permanent, tamper-proof record of every administrative change." />
+      <PageHeader eyebrow="Insights" title="Audit log" subtitle="Permanent, tamper-proof record of every administrative change." />
 
-      <Card className="mb-6">
-        <div className="flex flex-wrap items-end gap-3 p-4">
-          <Input type="date" label="From" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="w-44" />
-          <Input type="date" label="To" value={to} max={today} onChange={(e) => setTo(e.target.value)} className="w-44" />
-          <Select label="Type" value={entity} onChange={(e) => setEntity(e.target.value)} className="w-48">
+      <Card className="mb-5 sm:mb-6">
+        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-3 sm:p-5 lg:flex lg:items-end">
+          <Input type="date" label="From" value={from} max={to} onChange={(e) => setFrom(e.target.value)} fieldClassName="lg:w-48" />
+          <Input type="date" label="To" value={to} max={today} onChange={(e) => setTo(e.target.value)} fieldClassName="lg:w-48" />
+          <Select label="Type" value={entity} onChange={(e) => setEntity(e.target.value)} fieldClassName="lg:w-56">
             <option value="all">All changes</option>
             <option value="attendance">Attendance corrections</option>
             <option value="employee">Employee changes</option>
@@ -118,50 +124,56 @@ export default function AuditLogsPage() {
             <option value="holiday">Holidays</option>
           </Select>
         </div>
-        {from > to && <Alert tone="warning" className="mx-4 mb-4">“From” must be before “To”.</Alert>}
+        {from > to && <Alert tone="warning" className="mx-4 mb-4 sm:mx-5">“From” must be before “To”.</Alert>}
       </Card>
 
       {status === 'error' ? (
         <Card><ErrorState error={error} onRetry={load} /></Card>
       ) : status === 'loading' ? (
-        <PageLoader />
+        <InlineLoader />
       ) : entries.length === 0 ? (
-        <Card><EmptyState icon={ScrollText} title="No changes in this period" /></Card>
+        <Card><EmptyState icon={ScrollText} title="No changes in this period" description="Administrative changes will appear here." /></Card>
       ) : (
         <div className="space-y-6">
           {grouped.map(([dateKey, list]) => (
-            <div key={dateKey}>
-              <p className="mb-2 text-xs font-semibold tracking-wider text-slate-500 uppercase">{formatDateKey(dateKey)}</p>
+            <section key={dateKey}>
+              <p className="mb-2.5 text-[11px] font-bold tracking-[0.12em] text-slate-400 uppercase">{formatDateKey(dateKey)}</p>
               <Card className="divide-y divide-slate-100">
                 {list.map((e) => {
+                  const ent = ENTITY[e.entity_type] ?? ENTITY.attendance;
+                  const Icon = ent.icon;
                   const emp = e.employee_id ? byId.get(e.employee_id) : null;
                   const empName = emp?.full_name ?? e.new_data?.full_name ?? e.old_data?.full_name;
                   const empCode = emp?.employee_code ?? e.new_data?.employee_code ?? e.old_data?.employee_code;
                   return (
-                    <div key={e.id} className="px-5 py-4">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Badge tone={ACTION_TONES[e.action] ?? 'slate'}>{e.action.replace('_', ' ')}</Badge>
-                          <span className="text-sm font-semibold text-navy-950">{ENTITY_LABELS[e.entity_type] ?? e.entity_type}</span>
-                          {empName && (
-                            <span className="text-sm text-slate-600">
-                              · {empName} {empCode && <span className="font-mono text-xs text-slate-400">{empCode}</span>}
-                            </span>
-                          )}
-                          {e.attendance_date && <span className="text-sm text-slate-500">· {formatDateKey(e.attendance_date)}</span>}
+                    <div key={e.id} className="flex gap-3.5 px-4 py-4 sm:px-5">
+                      <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ${ent.cls}`}>
+                        <Icon className="size-[18px]" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-navy-950">{ent.label}</span>
+                            <Badge tone={ACTION_TONES[e.action] ?? 'slate'}>{e.action.replace('_', ' ')}</Badge>
+                          </div>
+                          <p className="text-xs text-slate-500 tabular-nums">{formatDateTime(e.created_at)}</p>
                         </div>
-                        <div className="text-right text-xs text-slate-500">
-                          <p className="tabular-nums">{formatDateTime(e.created_at)}</p>
-                          <p>by <span className="font-medium text-slate-700">{e.changed_by_name ?? (e.changed_by ? 'Admin' : 'System / SQL')}</span></p>
-                        </div>
+                        <p className="mt-1 text-[13px] text-slate-600">
+                          {empName && <>{empName} {empCode && <span className="font-mono text-xs text-slate-400">{empCode}</span>}</>}
+                          {e.attendance_date && <span className="text-slate-500">{empName ? ' · ' : ''}{formatDateKey(e.attendance_date)}</span>}
+                          <span className="text-slate-400"> · by </span>
+                          <span className="font-semibold text-slate-700">{e.changed_by_name ?? (e.changed_by ? 'Admin' : 'System / SQL')}</span>
+                        </p>
+                        <p className="mt-2 rounded-xl bg-brand-50/60 px-3 py-2 text-[13px] text-navy-800 ring-1 ring-brand-100">
+                          <span className="font-semibold">Reason:</span> {e.reason}
+                        </p>
+                        <Changes entry={e} />
                       </div>
-                      <p className="mt-2 text-sm text-slate-700"><span className="font-medium text-slate-500">Reason:</span> {e.reason}</p>
-                      <Changes entry={e} />
                     </div>
                   );
                 })}
               </Card>
-            </div>
+            </section>
           ))}
         </div>
       )}

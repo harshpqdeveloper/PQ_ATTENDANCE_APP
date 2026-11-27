@@ -4,7 +4,7 @@ export function Field({ label, hint, error, required, children, className = '', 
   return (
     <div className={className}>
       {label && (
-        <label htmlFor={htmlFor} className="mb-1.5 block text-sm font-medium text-slate-700">
+        <label htmlFor={htmlFor} className="mb-1.5 block text-[13px] font-semibold text-slate-700">
           {label}
           {required && <span className="ml-0.5 text-rose-500">*</span>}
         </label>
@@ -19,19 +19,22 @@ export function Field({ label, hint, error, required, children, className = '', 
   );
 }
 
-export const Input = forwardRef(function Input({ label, hint, error, required, className = '', fieldClassName = '', id, ...props }, ref) {
+export const Input = forwardRef(function Input({ label, hint, error, required, className = '', fieldClassName = '', id, icon: Icon, ...props }, ref) {
   const autoId = useId();
   const inputId = id ?? autoId;
   return (
     <Field label={label} hint={hint} error={error} required={required} htmlFor={inputId} className={fieldClassName}>
-      <input
-        ref={ref}
-        id={inputId}
-        required={required}
-        aria-invalid={Boolean(error)}
-        className={`input ${error ? 'input-error' : ''} ${className}`}
-        {...props}
-      />
+      <div className="relative">
+        {Icon && <Icon className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-slate-400" />}
+        <input
+          ref={ref}
+          id={inputId}
+          required={required}
+          aria-invalid={Boolean(error)}
+          className={`input ${Icon ? 'pl-10' : ''} ${error ? 'input-error' : ''} ${className}`}
+          {...props}
+        />
+      </div>
     </Field>
   );
 });
@@ -65,9 +68,22 @@ export const Textarea = forwardRef(function Textarea({ label, hint, error, requi
         id={inputId}
         required={required}
         aria-invalid={Boolean(error)}
-        className={`input min-h-[84px] resize-y ${error ? 'input-error' : ''} ${className}`}
+        className={`input min-h-[88px] resize-y ${error ? 'input-error' : ''} ${className}`}
         {...props}
       />
     </Field>
   );
 });
+
+/** Search box with a leading icon. */
+export function SearchInput({ value, onChange, placeholder = 'Search', className = '', ...props }) {
+  return (
+    <div className={`relative ${className}`}>
+      <svg className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+      </svg>
+      <input value={value} onChange={onChange} placeholder={placeholder} className="input pl-10" {...props} />
+    </div>
+  );
+}

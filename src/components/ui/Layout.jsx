@@ -1,75 +1,75 @@
 export function PageHeader({ title, subtitle, actions, eyebrow }) {
   return (
-    <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div className="mb-5 flex flex-col gap-4 sm:mb-7 md:flex-row md:items-end md:justify-between">
       <div className="min-w-0">
-        {eyebrow && <p className="mb-1 text-xs font-semibold tracking-wider text-brand-600 uppercase">{eyebrow}</p>}
-        <h1 className="text-2xl font-bold tracking-tight text-navy-950 sm:text-[26px]">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-slate-500">{subtitle}</p>}
+        {eyebrow && <p className="mb-1.5 text-[11px] font-bold tracking-[0.12em] text-brand-600 uppercase">{eyebrow}</p>}
+        <h1 className="text-[26px] leading-tight font-extrabold tracking-tight text-navy-950 sm:text-[30px]">{title}</h1>
+        {subtitle && <p className="mt-1.5 max-w-2xl text-sm text-slate-500">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 [&>*]:flex-1 sm:[&>*]:flex-none">{actions}</div>}
     </div>
   );
 }
 
 const STAT_TONES = {
-  navy: { icon: 'bg-navy-900 text-white', accent: 'from-navy-50' },
-  blue: { icon: 'bg-brand-100 text-brand-700', accent: 'from-brand-50' },
-  green: { icon: 'bg-emerald-100 text-emerald-700', accent: 'from-emerald-50' },
-  amber: { icon: 'bg-amber-100 text-amber-700', accent: 'from-amber-50' },
-  red: { icon: 'bg-rose-100 text-rose-700', accent: 'from-rose-50' },
-  violet: { icon: 'bg-violet-100 text-violet-700', accent: 'from-violet-50' },
+  navy: 'bg-navy-900 text-white ring-navy-900',
+  blue: 'bg-brand-50 text-brand-600 ring-brand-100',
+  green: 'bg-emerald-50 text-emerald-600 ring-emerald-100',
+  amber: 'bg-amber-50 text-amber-600 ring-amber-100',
+  red: 'bg-rose-50 text-rose-600 ring-rose-100',
+  violet: 'bg-violet-50 text-violet-600 ring-violet-100',
 };
 
 export function StatCard({ label, value, hint, icon: Icon, tone = 'blue', onClick, active = false }) {
-  const t = STAT_TONES[tone] ?? STAT_TONES.blue;
   const Comp = onClick ? 'button' : 'div';
   return (
     <Comp
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`group relative overflow-hidden rounded-2xl border bg-white p-4 text-left shadow-card transition sm:p-5 ${
-        active ? 'border-brand-400 ring-4 ring-brand-100' : 'border-slate-200/80'
-      } ${onClick ? 'cursor-pointer hover:-translate-y-0.5 hover:border-brand-300' : ''}`}
+      className={`group relative flex min-w-0 flex-col rounded-2xl border bg-white p-4 text-left shadow-card transition sm:p-5 ${
+        active ? 'border-brand-300 ring-4 ring-brand-500/10' : 'border-slate-200/70'
+      } ${onClick ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-lift' : ''}`}
     >
-      <div className={`pointer-events-none absolute inset-0 bg-linear-to-br ${t.accent} to-transparent to-60% opacity-60`} />
-      <div className="relative flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-medium tracking-wide text-slate-500 uppercase">{label}</p>
-          <p className="mt-2 text-xl font-bold tracking-tight whitespace-nowrap text-navy-950 tabular-nums sm:text-2xl lg:text-[28px]">{value}</p>
-          {hint && <p className="mt-1 truncate text-xs text-slate-500">{hint}</p>}
-        </div>
+      <div className="flex items-center justify-between gap-2">
+        <p className="truncate text-[12px] font-semibold text-slate-500">{label}</p>
         {Icon && (
-          <span className={`flex size-8 shrink-0 items-center justify-center rounded-xl sm:size-10 ${t.icon}`}>
-            <Icon className="size-4 sm:size-5" />
+          <span className={`flex size-8 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset sm:size-9 ${STAT_TONES[tone] ?? STAT_TONES.blue}`}>
+            <Icon className="size-4 sm:size-[18px]" />
           </span>
         )}
       </div>
+      <p className="mt-2 font-display text-[26px] leading-none font-extrabold tracking-tight whitespace-nowrap text-navy-950 tabular-nums sm:mt-3 sm:text-[30px]">
+        {value}
+      </p>
+      {hint && <p className="mt-2 truncate text-xs text-slate-500">{hint}</p>}
     </Comp>
   );
 }
 
-export function SegmentedControl({ value, onChange, options, className = '', size = 'md' }) {
+export function SegmentedControl({ value, onChange, options, className = '', size = 'md', full = false }) {
   return (
-    <div className={`inline-flex rounded-xl bg-slate-100 p-1 ${className}`} role="tablist">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          role="tab"
-          aria-selected={value === o.value}
-          onClick={() => onChange(o.value)}
-          className={`rounded-lg font-medium whitespace-nowrap transition ${size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-1.5 text-sm'} ${
-            value === o.value ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          {o.label}
-          {o.count !== undefined && (
-            <span className={`ml-1.5 rounded-md px-1.5 py-px text-[11px] tabular-nums ${value === o.value ? 'bg-brand-100 text-brand-700' : 'bg-slate-200 text-slate-500'}`}>
-              {o.count}
-            </span>
-          )}
-        </button>
-      ))}
+    <div className={`no-scrollbar max-w-full overflow-x-auto ${full ? 'w-full' : ''} ${className}`}>
+      <div className={`inline-flex min-w-full rounded-xl bg-slate-100/90 p-1 ${full ? 'w-full' : ''}`} role="tablist">
+        {options.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            role="tab"
+            aria-selected={value === o.value}
+            onClick={() => onChange(o.value)}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg font-semibold whitespace-nowrap transition ${size === 'sm' ? 'px-2.5 py-1.5 text-xs' : 'px-3.5 py-2 text-[13px]'} ${
+              value === o.value ? 'bg-white text-navy-950 shadow-soft ring-1 ring-slate-200/60' : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            {o.label}
+            {o.count !== undefined && (
+              <span className={`rounded-md px-1.5 py-px text-[11px] tabular-nums ${value === o.value ? 'bg-brand-50 text-brand-700' : 'bg-slate-200/80 text-slate-500'}`}>
+                {o.count}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -78,30 +78,59 @@ export function TableWrap({ children, className = '' }) {
   return <div className={`scrollbar-thin overflow-x-auto ${className}`}>{children}</div>;
 }
 
-export function Avatar({ name, size = 'md' }) {
-  const initials = String(name || '?')
+const AVATAR_GRADIENTS = [
+  'from-sky-400 to-blue-600',
+  'from-indigo-400 to-violet-600',
+  'from-cyan-400 to-sky-600',
+  'from-blue-500 to-navy-700',
+  'from-violet-400 to-indigo-600',
+  'from-teal-400 to-cyan-600',
+];
+
+export function Avatar({ name, size = 'md', className = '' }) {
+  const text = String(name || '?');
+  const initials = text
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
     .map((p) => p[0]?.toUpperCase())
     .join('');
-  const sizes = { sm: 'size-8 text-xs', md: 'size-9 text-sm', lg: 'size-12 text-base' };
+  let hash = 0;
+  for (const ch of text) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const sizes = { xs: 'size-7 text-[10px]', sm: 'size-9 text-xs', md: 'size-10 text-sm', lg: 'size-12 text-base', xl: 'size-16 text-xl' };
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full bg-linear-to-br from-brand-100 to-brand-200 font-semibold text-navy-800 ${sizes[size]}`}>
+    <span
+      className={`flex shrink-0 items-center justify-center rounded-full bg-linear-to-br font-bold text-white shadow-soft ring-2 ring-white ${AVATAR_GRADIENTS[hash % AVATAR_GRADIENTS.length]} ${sizes[size]} ${className}`}
+    >
       {initials || '?'}
     </span>
   );
 }
 
-export function EmployeeCell({ employee }) {
+export function EmployeeCell({ employee, size = 'sm' }) {
   if (!employee) return <span className="text-slate-400">Unknown</span>;
   return (
-    <div className="flex items-center gap-3">
-      <Avatar name={employee.full_name} size="sm" />
+    <div className="flex min-w-0 items-center gap-3">
+      <Avatar name={employee.full_name} size={size} />
       <div className="min-w-0">
-        <p className="truncate font-medium text-slate-900">{employee.full_name}</p>
-        <p className="font-mono text-xs text-slate-500">{employee.employee_code}</p>
+        <p className="truncate font-semibold text-slate-900">{employee.full_name}</p>
+        <p className="font-mono text-[11px] tracking-wide text-slate-500">{employee.employee_code}</p>
       </div>
     </div>
   );
+}
+
+/** Small label/value pair used inside mobile cards. */
+export function Meta({ label, children, className = '' }) {
+  return (
+    <div className={`min-w-0 ${className}`}>
+      <p className="text-[10px] font-semibold tracking-[0.08em] text-slate-400 uppercase">{label}</p>
+      <div className="mt-0.5 truncate text-sm font-semibold text-slate-800 tabular-nums">{children}</div>
+    </div>
+  );
+}
+
+/** Wrapper for a list rendered as cards on phones. */
+export function MobileList({ children, className = '' }) {
+  return <ul className={`divide-y divide-slate-100 md:hidden ${className}`}>{children}</ul>;
 }

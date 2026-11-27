@@ -23,8 +23,8 @@ const MESSAGES = {
 export function ConfigError({ code }) {
   const m = MESSAGES[code] ?? MESSAGES.missing;
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-[#f6f8fc] p-6">
-      <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-8 shadow-card">
+    <div className="flex min-h-dvh items-center justify-center bg-canvas p-6">
+      <div className="w-full max-w-lg rounded-3xl border border-slate-200/70 bg-white p-6 shadow-lift sm:p-8">
         <Logo />
         <div className="mt-8 flex gap-4">
           <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">

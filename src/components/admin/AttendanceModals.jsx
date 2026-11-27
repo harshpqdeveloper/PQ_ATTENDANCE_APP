@@ -110,7 +110,7 @@ export function AttendanceEditModal({ open, record, employee, dateKey, employees
         </>
       }
     >
-      <form id="attendance-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
+      <form id="attendance-form" onSubmit={submit} className="grid grid-cols-1 gap-4 sm:grid-cols-2" noValidate>
         {serverError && <Alert tone="error" className="sm:col-span-2">{serverError}</Alert>}
         <Select
           label="Employee"

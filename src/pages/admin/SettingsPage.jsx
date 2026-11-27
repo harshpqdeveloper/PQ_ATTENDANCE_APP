@@ -18,7 +18,6 @@ import { formatDateKey, weekdayShort } from '../../lib/time';
 const MAX_CAPTURE_ACCURACY_M = 50;
 
 const toForm = (s) => ({
-  company_name: s.company_name ?? '',
   office_name: s.office_name ?? '',
   address: s.address ?? '',
   latitude: String(s.latitude ?? ''),
@@ -50,7 +49,6 @@ function validate(f) {
   if (!f.work_start_time) e.work_start_time = 'Required';
   if (!f.work_end_time) e.work_end_time = 'Required';
   if (f.work_start_time && f.work_end_time && f.work_end_time <= f.work_start_time) e.work_end_time = 'Must be after start time';
-  if (!f.company_name.trim()) e.company_name = 'Required';
   if (!f.office_name.trim()) e.office_name = 'Required';
   return e;
 }
@@ -116,7 +114,7 @@ function HolidaysCard() {
           </button>
         }
       />
-      <form onSubmit={add} className="grid gap-3 border-b border-slate-100 p-5">
+      <form onSubmit={add} className="grid grid-cols-1 gap-3 border-b border-slate-100 p-5">
         <Input label="Holiday name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="e.g. Diwali" />
         <div className="flex items-end gap-3">
           <Input type="date" label="Date" value={date} onChange={(e) => setDate(e.target.value)} fieldClassName="flex-1" />
@@ -196,7 +194,6 @@ export default function SettingsPage() {
       const { error } = await supabase
         .from('office_settings')
         .update({
-          company_name: form.company_name.trim(),
           office_name: form.office_name.trim(),
           address: form.address.trim(),
           latitude: Number(form.latitude),
@@ -230,17 +227,18 @@ export default function SettingsPage() {
   return (
     <div>
       <PageHeader
+        eyebrow="System"
         title="Settings"
         subtitle="Office location, geofence, GPS rules and working hours. Changes are audited."
         actions={<Button icon={Save} loading={saving} onClick={save}>Save settings</Button>}
       />
 
-      <div className="grid gap-6 xl:grid-cols-3">
-        <div className="space-y-6 xl:col-span-2">
+      <div className="grid grid-cols-1 gap-5 sm:gap-6 xl:grid-cols-3">
+        <div className="space-y-5 sm:space-y-6 xl:col-span-2">
           <Card>
             <CardHeader title="Office location & geofence" subtitle="Attendance is accepted only inside this circle" icon={MapPin} />
-            <div className="grid gap-5 p-5 md:grid-cols-[1fr_auto]">
-              <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 p-4 sm:p-5 md:grid-cols-[1fr_auto]">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Input label="Latitude" required inputMode="decimal" value={form.latitude} onChange={set('latitude')} error={errors.latitude} className="font-mono" />
                 <Input label="Longitude" required inputMode="decimal" value={form.longitude} onChange={set('longitude')} error={errors.longitude} className="font-mono" />
                 <Input label="Allowed radius (metres)" required type="number" min={10} max={2000} value={form.radius_m} onChange={set('radius_m')} error={errors.radius_m} hint="Default 100 m" />
@@ -267,8 +265,8 @@ export default function SettingsPage() {
           </Card>
 
           <Card>
-            <CardHeader title="GPS verification rules" subtitle="Enforced on the server for every punch" icon={ShieldCheck} />
-            <div className="grid gap-4 p-5 sm:grid-cols-2">
+            <CardHeader title="GPS verification rules" subtitle="Enforced on the server for every punch" icon={ShieldCheck} tone="emerald" />
+            <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 sm:p-5">
               <Input
                 label="Maximum GPS accuracy (metres)"
                 required
@@ -298,14 +296,14 @@ export default function SettingsPage() {
           </Card>
 
           <Card>
-            <CardHeader title="Working hours" subtitle="Used to mark late arrivals and absent days" icon={Clock3} />
-            <div className="grid gap-4 p-5 sm:grid-cols-3">
+            <CardHeader title="Working hours" subtitle="Used to mark late arrivals and absent days" icon={Clock3} tone="violet" />
+            <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-3 sm:p-5">
               <Input label="Work starts (IST)" required type="time" value={form.work_start_time} onChange={set('work_start_time')} error={errors.work_start_time} />
               <Input label="Work ends (IST)" required type="time" value={form.work_end_time} onChange={set('work_end_time')} error={errors.work_end_time} />
               <Input label="Late grace (minutes)" required type="number" min={0} max={240} value={form.late_grace_minutes} onChange={set('late_grace_minutes')} error={errors.late_grace_minutes} />
               <div className="sm:col-span-3">
-                <p className="mb-2 text-sm font-medium text-slate-700">Weekly off days</p>
-                <div className="flex flex-wrap gap-2">
+                <p className="mb-2 text-[13px] font-semibold text-slate-700">Weekly off days</p>
+                <div className="grid grid-cols-7 gap-1.5 sm:flex sm:flex-wrap sm:gap-2">
                   {WEEKDAY_SHORT.map((label, d) => {
                     const on = form.weekly_off_days.includes(d);
                     return (
@@ -314,7 +312,7 @@ export default function SettingsPage() {
                         type="button"
                         onClick={() => toggleDay(d)}
                         aria-pressed={on}
-                        className={`rounded-xl px-3.5 py-2 text-sm font-medium ring-1 transition ${on ? 'bg-navy-900 text-white ring-navy-900' : 'bg-white text-slate-600 ring-slate-200 hover:ring-slate-300'}`}
+                        className={`h-10 rounded-xl px-1 text-[13px] font-semibold ring-1 transition sm:px-4 ${on ? 'bg-navy-900 text-white shadow-soft ring-navy-900' : 'bg-white text-slate-600 ring-slate-200 hover:ring-slate-300'}`}
                       >
                         {label}
                       </button>
@@ -327,11 +325,10 @@ export default function SettingsPage() {
           </Card>
         </div>
 
-        <div className="space-y-6">
+        <div className="space-y-5 sm:space-y-6">
           <Card>
-            <CardHeader title="Company" icon={Building2} />
-            <div className="space-y-4 p-5">
-              <Input label="Company name" required value={form.company_name} onChange={set('company_name')} error={errors.company_name} maxLength={120} />
+            <CardHeader title="Office" subtitle="Shown to employees on their profile" icon={Building2} tone="amber" />
+            <div className="space-y-4 p-4 sm:p-5">
               <Input label="Office name" required value={form.office_name} onChange={set('office_name')} error={errors.office_name} maxLength={120} />
               <Textarea label="Address" value={form.address} onChange={set('address')} maxLength={300} />
             </div>
@@ -339,6 +336,8 @@ export default function SettingsPage() {
           <HolidaysCard />
         </div>
       </div>
+
+      <Button icon={Save} size="lg" loading={saving} onClick={save} className="mt-6 w-full xl:hidden">Save settings</Button>
     </div>
   );
 }

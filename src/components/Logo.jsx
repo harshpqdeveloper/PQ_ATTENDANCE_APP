@@ -1,30 +1,42 @@
+import { useId } from 'react';
+
 export function LogoMark({ className = 'size-10' }) {
+  const id = useId().replace(/:/g, '');
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
       <defs>
-        <linearGradient id="pq-logo-g" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#2f56a6" />
-          <stop offset="1" stopColor="#0d1f45" />
+        <linearGradient id={`${id}-bg`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#3b82f6" />
+          <stop offset="0.55" stopColor="#1a3673" />
+          <stop offset="1" stopColor="#08122b" />
+        </linearGradient>
+        <linearGradient id={`${id}-pin`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#ffffff" />
+          <stop offset="1" stopColor="#bfdbfe" />
         </linearGradient>
       </defs>
-      <rect width="64" height="64" rx="16" fill="url(#pq-logo-g)" />
-      <circle cx="32" cy="28" r="13" fill="none" stroke="#9cc6ff" strokeWidth="4" />
-      <circle cx="32" cy="28" r="4.5" fill="#fff" />
-      <path d="M32 41 L32 52" stroke="#9cc6ff" strokeWidth="4" strokeLinecap="round" />
+      <rect width="64" height="64" rx="18" fill={`url(#${id}-bg)`} />
+      <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="17.25" fill="none" stroke="white" strokeOpacity="0.14" strokeWidth="1.5" />
+      <circle cx="32" cy="45" r="11" fill="none" stroke="#93c5fd" strokeOpacity="0.45" strokeWidth="2" />
+      <path
+        d="M32 12c-7.7 0-14 6.1-14 13.7C18 35.6 32 48 32 48s14-12.4 14-22.3C46 18.1 39.7 12 32 12z"
+        fill={`url(#${id}-pin)`}
+      />
+      <path d="M26 26.2l4.2 4.2 7.8-8" fill="none" stroke="#1d4ed8" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
 
-export function Logo({ light = false, subtitle = true }) {
+export function Logo({ light = false, subtitle = true, size = 'md' }) {
   return (
     <div className="flex items-center gap-3">
-      <LogoMark className="size-10 shrink-0 drop-shadow-sm" />
+      <LogoMark className={`${size === 'sm' ? 'size-9' : 'size-10'} shrink-0 drop-shadow-md`} />
       <div className="leading-tight">
-        <p className={`text-[15px] font-extrabold tracking-[0.08em] ${light ? 'text-white' : 'text-navy-950'}`}>
+        <p className={`font-display text-[15px] font-extrabold tracking-[0.1em] ${light ? 'text-white' : 'text-navy-950'}`}>
           PQ <span className={light ? 'text-brand-300' : 'text-brand-600'}>ATTENDANCE</span>
         </p>
         {subtitle && (
-          <p className={`text-[11px] font-medium ${light ? 'text-navy-200' : 'text-slate-500'}`}>M. Suresh Jewellery Pvt. Ltd.</p>
+          <p className={`mt-0.5 text-[11px] font-medium ${light ? 'text-navy-200' : 'text-slate-500'}`}>Employee Attendance System</p>
         )}
       </div>
     </div>

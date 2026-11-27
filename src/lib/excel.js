@@ -1,6 +1,6 @@
 // Excel (.xlsx) export. ExcelJS is loaded on demand so it never slows down
 // the employee dashboard.
-import { APP_NAME, COMPANY_NAME } from './config';
+import { APP_NAME } from './config';
 import { DAY_STATUS } from './attendance';
 import {
   formatDateKey, formatDateTime, formatDuration, formatMinutesOfDay, formatTime,
@@ -73,7 +73,7 @@ async function download(workbook, filename) {
 function newWorkbook(ExcelJS) {
   const wb = new ExcelJS.Workbook();
   wb.creator = APP_NAME;
-  wb.company = COMPANY_NAME;
+  wb.company = APP_NAME;
   wb.created = new Date();
   return wb;
 }
@@ -98,7 +98,7 @@ export async function exportMonthlyReport({ monthKey, report, generatedBy }) {
   const ExcelJS = await loadExcel();
   const wb = newWorkbook(ExcelJS);
   const label = monthLabel(monthKey);
-  const subtitle = `${COMPANY_NAME} · ${label} · Generated ${formatDateTime(new Date())}${generatedBy ? ` by ${generatedBy}` : ''} · Times in IST`;
+  const subtitle = `${label} · Generated ${formatDateTime(new Date())}${generatedBy ? ` by ${generatedBy}` : ''} · Times in IST`;
 
   // ── Summary ───────────────────────────────────────────────────────────────
   const summaryHeaders = [
@@ -179,7 +179,7 @@ export async function exportAttendanceRecords({ title, rows, filename }) {
     'Entry Type', 'Correction Reason', 'Remarks',
   ];
   const ws = wb.addWorksheet('Attendance', { views: [{ state: 'frozen', ySplit: 4 }] });
-  addTitle(ws, `${APP_NAME} — ${title}`, `${COMPANY_NAME} · Generated ${formatDateTime(new Date())} · Times in IST`, headers.length);
+  addTitle(ws, `${APP_NAME} — ${title}`, `Generated ${formatDateTime(new Date())} · Times in IST`, headers.length);
   ws.getRow(4).values = headers;
   styleHeader(ws.getRow(4));
 
@@ -222,7 +222,7 @@ export async function exportLocationLogs({ title, rows, filename }) {
   const wb = newWorkbook(ExcelJS);
   const headers = ['Server Time', 'Employee ID', 'Employee Name', 'Action', 'Result', 'Code', 'Latitude', 'Longitude', 'Accuracy (m)', 'Distance (m)', 'Device Time', 'Flags', 'IP Address', 'User Agent'];
   const ws = wb.addWorksheet('Punch Attempts', { views: [{ state: 'frozen', ySplit: 4 }] });
-  addTitle(ws, `${APP_NAME} — ${title}`, `${COMPANY_NAME} · Generated ${formatDateTime(new Date())} · Times in IST`, headers.length);
+  addTitle(ws, `${APP_NAME} — ${title}`, `Generated ${formatDateTime(new Date())} · Times in IST`, headers.length);
   ws.getRow(4).values = headers;
   styleHeader(ws.getRow(4));
   for (const l of rows) {

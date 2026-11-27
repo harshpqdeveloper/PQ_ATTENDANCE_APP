@@ -1,98 +1,115 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { LogOut, Menu, ShieldCheck, X } from 'lucide-react';
-import { Logo } from '../Logo';
+import { ChevronDown, IdCard, LogOut, MoreHorizontal, ShieldCheck } from 'lucide-react';
+import { Logo, LogoMark } from '../Logo';
 import { Avatar } from '../ui/Layout';
+import { Modal } from '../ui/Modal';
+import { Button } from '../ui/Button';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useNow } from '../../hooks/useNow';
 import { formatTime } from '../../lib/time';
 
-function NavItems({ items, onNavigate }) {
-  return (
-    <nav className="flex flex-col gap-1" aria-label="Main navigation">
-      {items.map(({ to, label, icon: Icon, end }) => (
-        <NavLink
-          key={to}
-          to={to}
-          end={end}
-          onClick={onNavigate}
-          className={({ isActive }) =>
-            `group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
-              isActive
-                ? 'bg-white/10 text-white shadow-inner shadow-white/5'
-                : 'text-navy-200 hover:bg-white/5 hover:text-white'
-            }`
-          }
-        >
-          {({ isActive }) => (
-            <>
-              <span
-                className={`absolute top-1/2 left-0 h-5 w-1 -translate-y-1/2 rounded-r-full bg-brand-300 transition ${isActive ? 'opacity-100' : 'opacity-0'}`}
-              />
-              <Icon className={`size-[18px] ${isActive ? 'text-brand-300' : 'text-navy-300 group-hover:text-brand-200'}`} />
-              {label}
-            </>
-          )}
-        </NavLink>
-      ))}
-    </nav>
-  );
+const isActivePath = (item, pathname) => (item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(`${item.to}/`));
+
+function useIdentity(portal) {
+  const { employee, admin } = useAuth();
+  return portal === 'admin'
+    ? { name: admin?.full_name, sub: admin?.email ?? 'Administrator', role: 'Administrator' }
+    : { name: employee?.full_name, sub: employee?.employee_code, role: employee?.designation || 'Employee' };
 }
 
-function SidebarContent({ items, onNavigate, portal }) {
-  const { employee, admin, signOut } = useAuth();
+function useSignOut(portal) {
+  const { signOut } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
-  const name = portal === 'admin' ? admin?.full_name : employee?.full_name;
-  const sub = portal === 'admin' ? 'Administrator' : employee?.employee_code;
-
-  const handleSignOut = async () => {
+  return async () => {
     await signOut();
-    toast.info('You have been signed out.');
+    toast.info('You have been signed out securely.');
     navigate(portal === 'admin' ? '/admin/login' : '/login', { replace: true });
   };
+}
+
+// ── Desktop sidebar ─────────────────────────────────────────────────────────
+function Sidebar({ items, portal }) {
+  const { pathname } = useLocation();
+  const identity = useIdentity(portal);
+  const handleSignOut = useSignOut(portal);
+  const groups = [];
+  for (const item of items) {
+    const g = item.group ?? 'Menu';
+    let entry = groups.find((x) => x.name === g);
+    if (!entry) groups.push((entry = { name: g, items: [] }));
+    entry.items.push(item);
+  }
 
   return (
-    <div className="flex h-full flex-col bg-linear-to-b from-navy-900 via-navy-900 to-navy-950 px-4 py-5">
-      <div className="px-2">
-        <Logo light />
+    <aside className="fixed inset-y-0 left-0 z-30 hidden w-[272px] flex-col border-r border-slate-200/70 bg-white lg:flex">
+      <div className="px-6 pt-6 pb-5">
+        <Logo />
       </div>
-      {portal === 'admin' && (
-        <div className="mx-2 mt-5 flex items-center gap-2 rounded-xl bg-brand-400/10 px-3 py-2 text-xs font-medium text-brand-200 ring-1 ring-brand-300/20">
-          <ShieldCheck className="size-4" /> Admin Console
-        </div>
-      )}
-      <div className="mt-6 flex-1 overflow-y-auto">
-        <p className="mb-2 px-3 text-[11px] font-semibold tracking-wider text-navy-400 uppercase">Menu</p>
-        <NavItems items={items} onNavigate={onNavigate} />
+      <div className="mx-4 mb-2 flex items-center gap-2 rounded-xl bg-linear-to-r from-navy-900 to-navy-800 px-3 py-2.5 text-xs font-semibold text-white shadow-soft">
+        {portal === 'admin' ? <ShieldCheck className="size-4 text-brand-300" /> : <IdCard className="size-4 text-brand-300" />}
+        {portal === 'admin' ? 'Admin Console' : 'Employee Portal'}
+        <span className="ml-auto size-1.5 rounded-full bg-emerald-400 shadow-[0_0_0_3px_rgb(52_211_153/0.25)]" />
       </div>
-      <div className="mt-4 rounded-2xl bg-white/5 p-3 ring-1 ring-white/10">
-        <div className="flex items-center gap-3">
-          <Avatar name={name} />
+
+      <nav className="scrollbar-thin flex-1 overflow-y-auto px-4 py-3" aria-label="Main navigation">
+        {groups.map((group) => (
+          <div key={group.name} className="mb-5">
+            <p className="mb-2 px-3 text-[10.5px] font-bold tracking-[0.12em] text-slate-400 uppercase">{group.name}</p>
+            <div className="flex flex-col gap-1">
+              {group.items.map((item) => {
+                const active = isActivePath(item, pathname);
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    className={`group flex h-10 items-center gap-3 rounded-xl px-3 text-sm font-semibold transition ${
+                      active
+                        ? 'bg-navy-900 text-white shadow-[0_8px_18px_-10px_rgb(8_18_43/0.8)]'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-navy-950'
+                    }`}
+                  >
+                    <Icon className={`size-[18px] ${active ? 'text-brand-300' : 'text-slate-400 group-hover:text-navy-700'}`} />
+                    {item.label}
+                  </NavLink>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      <div className="border-t border-slate-100 p-4">
+        <div className="flex items-center gap-3 rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/60">
+          <Avatar name={identity.name} />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-white">{name || '—'}</p>
-            <p className="truncate font-mono text-xs text-navy-300">{sub}</p>
+            <p className="truncate text-sm font-bold text-navy-950">{identity.name || '—'}</p>
+            <p className="truncate text-xs text-slate-500">{identity.role}</p>
           </div>
           <button
             type="button"
             onClick={handleSignOut}
-            className="rounded-lg p-2 text-navy-300 transition hover:bg-white/10 hover:text-white"
+            className="rounded-xl p-2 text-slate-400 transition hover:bg-white hover:text-rose-600 hover:shadow-soft"
             title="Sign out"
             aria-label="Sign out"
           >
-            <LogOut className="size-4" />
+            <LogOut className="size-[18px]" />
           </button>
         </div>
       </div>
-    </div>
+    </aside>
   );
 }
 
-function TopClock() {
+// ── Header pieces ───────────────────────────────────────────────────────────
+function ClockChip() {
   const now = useNow(1000);
   return (
-    <div className="hidden items-center gap-2 rounded-xl bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600 ring-1 ring-slate-200 sm:flex">
+    <div className="flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-navy-900 shadow-soft ring-1 ring-slate-200/80">
       <span className="relative flex size-2">
         <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-60" />
         <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
@@ -103,66 +120,190 @@ function TopClock() {
   );
 }
 
-export function AppShell({ items, portal, title }) {
+function UserMenu({ portal }) {
+  const identity = useIdentity(portal);
+  const handleSignOut = useSignOut(portal);
   const [open, setOpen] = useState(false);
-  const location = useLocation();
-  const current = items.find((i) => (i.end ? location.pathname === i.to : location.pathname.startsWith(i.to)));
+  const ref = useRef(null);
 
-  useEffect(() => setOpen(false), [location.pathname]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => !ref.current?.contains(e.target) && setOpen(false);
+    const onKey = (e) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative hidden lg:block" ref={ref}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="flex items-center gap-2.5 rounded-full py-1 pr-2.5 pl-1 transition hover:bg-slate-100"
+        aria-haspopup="menu"
+        aria-expanded={open}
+      >
+        <Avatar name={identity.name} size="sm" />
+        <span className="max-w-[160px] truncate text-sm font-semibold text-navy-950">{identity.name}</span>
+        <ChevronDown className={`size-4 text-slate-400 transition ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 mt-2 w-64 overflow-hidden rounded-2xl bg-white shadow-elevated ring-1 ring-slate-200/80 animate-slide-up">
+          <div className="flex items-center gap-3 border-b border-slate-100 p-4">
+            <Avatar name={identity.name} />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold text-navy-950">{identity.name}</p>
+              <p className="truncate text-xs text-slate-500">{identity.sub}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={handleSignOut}
+            className="flex w-full items-center gap-2.5 px-4 py-3 text-sm font-semibold text-rose-600 transition hover:bg-rose-50"
+          >
+            <LogOut className="size-4" /> Sign out
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Mobile bottom navigation ────────────────────────────────────────────────
+function BottomNav({ items, portal, onMore }) {
+  const { pathname } = useLocation();
+  const primary = items.filter((i) => i.mobile);
+  const hasMore = portal === 'admin';
+  const moreActive = hasMore && !primary.some((i) => isActivePath(i, pathname));
+
+  const tab = (active, Icon, label) => (
+    <>
+      <span className={`flex h-8 w-14 items-center justify-center rounded-full transition ${active ? 'bg-navy-900 text-white shadow-[0_6px_14px_-6px_rgb(8_18_43/0.7)]' : 'text-slate-400'}`}>
+        <Icon className="size-[19px]" />
+      </span>
+      <span className={`text-[10.5px] font-semibold ${active ? 'text-navy-950' : 'text-slate-500'}`}>{label}</span>
+    </>
+  );
+
+  return (
+    <nav
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/70 bg-white/90 pb-safe shadow-[0_-8px_30px_-12px_rgb(15_23_42/0.15)] backdrop-blur-xl lg:hidden"
+      aria-label="Bottom navigation"
+    >
+      <div className="mx-auto flex max-w-lg items-stretch justify-around px-2 pt-2 pb-1.5">
+        {primary.map((item) => (
+          <NavLink key={item.to} to={item.to} end={item.end} className="flex flex-1 flex-col items-center gap-1 py-0.5">
+            {tab(isActivePath(item, pathname), item.icon, item.mobileLabel ?? item.label)}
+          </NavLink>
+        ))}
+        {hasMore && (
+          <button type="button" onClick={onMore} className="flex flex-1 flex-col items-center gap-1 py-0.5" aria-label="More options">
+            {tab(moreActive, MoreHorizontal, 'More')}
+          </button>
+        )}
+      </div>
+    </nav>
+  );
+}
+
+function MoreSheet({ open, onClose, items, portal }) {
+  const { pathname } = useLocation();
+  const identity = useIdentity(portal);
+  const handleSignOut = useSignOut(portal);
+  const rest = portal === 'admin' ? items.filter((i) => !i.mobile) : [];
+
+  return (
+    <Modal open={open} onClose={onClose} title="Menu" description={portal === 'admin' ? 'Admin Console' : 'Employee Portal'} size="sm">
+      <div className="space-y-4">
+        <div className="flex items-center gap-3 rounded-2xl bg-slate-50 p-3.5 ring-1 ring-slate-200/60">
+          <Avatar name={identity.name} size="lg" />
+          <div className="min-w-0">
+            <p className="truncate font-bold text-navy-950">{identity.name}</p>
+            <p className="truncate text-xs text-slate-500">{identity.sub}</p>
+          </div>
+        </div>
+        {rest.length > 0 && (
+          <div className="grid grid-cols-3 gap-2">
+            {rest.map((item) => {
+              const active = isActivePath(item, pathname);
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={onClose}
+                  className={`flex flex-col items-center gap-2 rounded-2xl p-3 text-center text-xs font-semibold ring-1 transition ${
+                    active ? 'bg-navy-900 text-white ring-navy-900' : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <Icon className={`size-5 ${active ? 'text-brand-300' : 'text-brand-600'}`} />
+                  {item.label}
+                </NavLink>
+              );
+            })}
+          </div>
+        )}
+        <Button variant="secondary" icon={LogOut} className="w-full text-rose-600" onClick={handleSignOut}>
+          Sign out
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+// ── Shell ───────────────────────────────────────────────────────────────────
+export function AppShell({ items, portal, title }) {
+  const location = useLocation();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const current = items.find((i) => isActivePath(i, location.pathname));
+  const identity = useIdentity(portal);
+
+  useEffect(() => {
+    setMoreOpen(false);
+    window.scrollTo({ top: 0 });
+  }, [location.pathname]);
 
   useEffect(() => {
     document.title = `${current?.label ?? title} · PQ ATTENDANCE`;
   }, [current, title]);
 
   return (
-    <div className="min-h-dvh bg-[#f6f8fc]">
-      {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 lg:block">
-        <SidebarContent items={items} portal={portal} />
-      </aside>
+    <div className="min-h-dvh bg-canvas">
+      <Sidebar items={items} portal={portal} />
 
-      {/* Mobile drawer */}
-      {open && (
-        <div className="fixed inset-0 z-50 lg:hidden">
-          <div className="absolute inset-0 bg-navy-950/50 backdrop-blur-sm animate-fade-in" onClick={() => setOpen(false)} aria-hidden="true" />
-          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] shadow-elevated animate-slide-up">
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="absolute top-5 right-3 z-10 rounded-lg p-2 text-navy-200 hover:bg-white/10"
-              aria-label="Close menu"
-            >
-              <X className="size-5" />
-            </button>
-            <SidebarContent items={items} portal={portal} onNavigate={() => setOpen(false)} />
-          </aside>
-        </div>
-      )}
-
-      <div className="lg:pl-64">
-        <header className="sticky top-0 z-20 border-b border-slate-200/70 bg-white/85 backdrop-blur-md">
-          <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6 lg:px-8">
-            <button
-              type="button"
-              onClick={() => setOpen(true)}
-              className="-ml-1 rounded-xl p-2 text-navy-900 hover:bg-slate-100 lg:hidden"
-              aria-label="Open menu"
-            >
-              <Menu className="size-5" />
-            </button>
+      <div className="lg:pl-[272px]">
+        <header className="sticky top-0 z-30 border-b border-slate-200/60 bg-white/80 pt-safe backdrop-blur-xl">
+          <div className="mx-auto flex h-16 max-w-[1240px] items-center gap-3 px-4 sm:px-6 lg:px-10">
+            <LogoMark className="size-9 shrink-0 lg:hidden" />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-navy-950">{current?.label ?? title}</p>
-              <p className="hidden truncate text-xs text-slate-500 sm:block">
-                {portal === 'admin' ? 'PQ ATTENDANCE · Admin Console' : 'PQ ATTENDANCE · Employee Portal'}
+              <p className="truncate font-display text-[15px] font-bold text-navy-950 lg:text-base">{current?.label ?? title}</p>
+              <p className="truncate text-[11px] text-slate-500 lg:text-xs">
+                {portal === 'admin' ? 'Admin Console' : 'Employee Portal'}
+                <span className="hidden sm:inline"> · PQ ATTENDANCE</span>
               </p>
             </div>
-            <TopClock />
+            <div className="hidden sm:block">
+              <ClockChip />
+            </div>
+            <UserMenu portal={portal} />
+            <button type="button" onClick={() => setMoreOpen(true)} className="rounded-full lg:hidden" aria-label="Open menu">
+              <Avatar name={identity.name} size="sm" />
+            </button>
           </div>
         </header>
-        <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+
+        <main className="mx-auto max-w-[1240px] overflow-x-clip px-4 pt-5 pb-28 sm:px-6 sm:pt-7 lg:px-10 lg:pt-9 lg:pb-12">
           <Outlet />
         </main>
       </div>
+
+      <BottomNav items={items} portal={portal} onMore={() => setMoreOpen(true)} />
+      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} items={items} portal={portal} />
     </div>
   );
 }

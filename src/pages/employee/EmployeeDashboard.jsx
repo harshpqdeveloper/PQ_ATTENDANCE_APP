@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlarmClock, ArrowRight, CalendarCheck2, CalendarDays, CalendarX2, CheckCircle2, Clock3, Crosshair,
-  Fingerprint, Hourglass, LocateFixed, LogIn, LogOut, MapPin, MapPinOff, Navigation, PartyPopper,
-  RefreshCw, ShieldAlert, Timer, TriangleAlert,
+  AlarmClock, ArrowRight, CalendarCheck2, CalendarX2, CheckCircle2, Clock3, ExternalLink, Fingerprint, Hourglass,
+  Loader2, LocateFixed, LogIn, LogOut, MapPinOff, Navigation, PartyPopper, RefreshCw, ShieldAlert, ShieldCheck,
+  Timer, TriangleAlert,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
@@ -16,36 +16,41 @@ import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
 import { Alert, ErrorState, PageLoader } from '../../components/ui/Feedback';
-import { StatCard, TableWrap } from '../../components/ui/Layout';
+import { Avatar, StatCard } from '../../components/ui/Layout';
 import { GeofenceRadar } from '../../components/attendance/GeofenceRadar';
-import { DayStatusBadges } from '../../components/attendance/StatusBadges';
+import { DayRow } from '../../components/attendance/StatusBadges';
 import { buildMonthDays, dayStatus, holidayMapOf, joinDateKey, liveWorkMinutes, summarizeDays } from '../../lib/attendance';
 import { distanceMeters, formatDistance, mapsUrl } from '../../lib/geo';
 import { errorMessage } from '../../lib/errors';
 import {
-  addDays, formatClockTime, formatDateKey, formatDuration, formatLongDate, formatTime, greetingFor, monthLabel,
-  monthRange, weekdayShort,
+  addDays, formatClockTime, formatDuration, formatLongDate, formatTime, greetingFor, monthLabel, monthRange,
 } from '../../lib/time';
+
+const toMinutes = (hhmm) => {
+  const [h, m] = String(hhmm || '0:0').split(':').map(Number);
+  return h * 60 + m;
+};
 
 // ── Live pieces (re-render every second without re-rendering the page) ─────
 function LiveClock() {
   const now = useNow(1000);
+  const [time, meridiem] = formatTime(now, { seconds: true }).split(' ');
   return (
     <div>
-      <p className="text-sm font-medium text-navy-200">{formatLongDate(now)}</p>
-      <p className="mt-1 text-4xl font-bold tracking-tight text-white tabular-nums sm:text-5xl">
-        {formatTime(now, { seconds: true })}
+      <p className="text-[13px] font-medium text-navy-200">{formatLongDate(now)}</p>
+      <p className="mt-1 font-display text-[42px] leading-none font-extrabold tracking-tight text-white tabular-nums sm:text-[56px]">
+        {time}
+        <span className="ml-2 align-top text-base font-bold text-brand-300 sm:text-lg">{meridiem}</span>
       </p>
-      <p className="mt-1 text-xs font-medium tracking-wide text-brand-300">INDIA STANDARD TIME (IST)</p>
     </div>
   );
 }
 
-function LiveWorked({ record }) {
+function LiveWorked({ record, precise = false }) {
   const now = useNow(1000);
   const mins = liveWorkMinutes(record, now);
   if (mins == null) return <span>—</span>;
-  if (record.work_minutes != null) return <span>{formatDuration(mins)}</span>;
+  if (record.work_minutes != null || !precise) return <span className="tabular-nums">{formatDuration(mins)}</span>;
   const totalSec = Math.floor(mins * 60);
   const h = Math.floor(totalSec / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
@@ -57,10 +62,10 @@ function ReadingAge({ timestamp }) {
   const now = useNow(1000);
   if (!timestamp) return null;
   const sec = Math.max(0, Math.round((now.getTime() - timestamp) / 1000));
-  return <span>{sec < 5 ? 'just now' : sec < 60 ? `${sec}s ago` : `${Math.floor(sec / 60)}m ago`}</span>;
+  return <span>{sec < 5 ? 'Updated just now' : sec < 60 ? `Updated ${sec}s ago` : `Updated ${Math.floor(sec / 60)}m ago`}</span>;
 }
 
-// ── Location status ───────────────────────────────────────────────────────
+// ── Location state ────────────────────────────────────────────────────────
 function useLocationState(geo, settings) {
   return useMemo(() => {
     if (geo.support) return { key: 'unsupported' };
@@ -81,223 +86,243 @@ function useLocationState(geo, settings) {
 }
 
 const LOCATION_UI = {
-  ready: { tone: 'green', label: 'Inside office zone', icon: CheckCircle2 },
-  'low-accuracy': { tone: 'amber', label: 'Weak GPS signal', icon: TriangleAlert },
-  outside: { tone: 'red', label: 'Outside office zone', icon: MapPinOff },
-  locating: { tone: 'blue', label: 'Locating…', icon: Crosshair },
-  idle: { tone: 'slate', label: 'Location not enabled', icon: MapPin },
-  denied: { tone: 'red', label: 'Permission denied', icon: ShieldAlert },
-  unsupported: { tone: 'red', label: 'Location unavailable', icon: MapPinOff },
-  error: { tone: 'red', label: 'Location error', icon: TriangleAlert },
+  ready: { tone: 'green', label: 'Inside office zone' },
+  'low-accuracy': { tone: 'amber', label: 'Weak GPS signal' },
+  outside: { tone: 'red', label: 'Outside office zone' },
+  locating: { tone: 'blue', label: 'Locating…' },
+  idle: { tone: 'slate', label: 'Location off' },
+  denied: { tone: 'red', label: 'Permission denied' },
+  unsupported: { tone: 'red', label: 'Location unavailable' },
+  error: { tone: 'red', label: 'Location error' },
 };
+
+// ── Punch button ──────────────────────────────────────────────────────────
+const PUNCH_STYLES = {
+  in: { label: 'Punch In', sub: 'Tap to verify & punch', grad: 'from-emerald-400 via-emerald-500 to-emerald-600', ring: '#34d399', glow: 'shadow-[0_20px_50px_-12px_rgb(16_185_129/0.75)]', icon: Fingerprint },
+  out: { label: 'Punch Out', sub: 'Tap to end your day', grad: 'from-rose-400 via-rose-500 to-rose-600', ring: '#fb7185', glow: 'shadow-[0_20px_50px_-12px_rgb(244_63_94/0.7)]', icon: Fingerprint },
+  done: { label: 'Day complete', sub: 'See you tomorrow', grad: 'from-brand-400 via-brand-500 to-brand-600', ring: '#60a5fa', glow: 'shadow-[0_20px_50px_-12px_rgb(59_130_246/0.7)]', icon: CheckCircle2 },
+};
+
+function PunchButton({ mode, loading, disabled, progress, onClick }) {
+  const s = PUNCH_STYLES[mode];
+  const Icon = s.icon;
+  const r = 94;
+  const circumference = 2 * Math.PI * r;
+  const active = !disabled && !loading && mode !== 'done';
+  return (
+    <div className="relative mx-auto flex size-[216px] items-center justify-center sm:size-[236px]">
+      <svg className="absolute inset-0 size-full -rotate-90" viewBox="0 0 200 200" aria-hidden="true">
+        <circle cx="100" cy="100" r={r} fill="none" stroke="rgb(255 255 255 / 0.10)" strokeWidth="5" />
+        <circle
+          cx="100"
+          cy="100"
+          r={r}
+          fill="none"
+          stroke={s.ring}
+          strokeWidth="5"
+          strokeLinecap="round"
+          strokeDasharray={`${circumference * Math.min(1, Math.max(0, progress))} ${circumference}`}
+          style={{ transition: 'stroke-dasharray 800ms ease' }}
+        />
+      </svg>
+      {active && <span className="absolute size-[168px] animate-pulse-ring rounded-full sm:size-[184px]" style={{ background: s.ring }} />}
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={disabled || loading || mode === 'done'}
+        className={`relative flex size-[168px] flex-col items-center justify-center rounded-full bg-linear-to-br ${s.grad} text-white ring-8 ring-white/10 transition duration-200 sm:size-[184px] ${s.glow} ${
+          active ? 'hover:scale-[1.03] active:scale-95' : ''
+        } disabled:cursor-not-allowed ${disabled && mode !== 'done' ? 'opacity-50 saturate-50' : ''}`}
+      >
+        {loading ? <Loader2 className="size-10 animate-spin" /> : <Icon className="size-11" strokeWidth={1.75} />}
+        <span className="mt-2 font-display text-xl font-extrabold tracking-tight">{loading ? 'Verifying…' : s.label}</span>
+        <span className="mt-0.5 text-[11px] font-medium text-white/85">{loading ? 'Checking your location' : s.sub}</span>
+      </button>
+    </div>
+  );
+}
+
+// ── Cards ─────────────────────────────────────────────────────────────────
+function HeroCard({ record, settings, loc, punching, onPunch, lastResult, todayInfo }) {
+  const now = useNow(30000);
+  const punchedIn = Boolean(record?.punch_in_at);
+  const punchedOut = Boolean(record?.punch_out_at);
+  const gpsBlocked = loc.key === 'denied' || loc.key === 'unsupported';
+  const mode = !punchedIn ? 'in' : !punchedOut ? 'out' : 'done';
+  const shiftMinutes = Math.max(60, toMinutes(settings?.work_end_time) - toMinutes(settings?.work_start_time));
+  const worked = liveWorkMinutes(record, now) ?? 0;
+
+  const status = !punchedIn ? { label: 'Not punched in', tone: 'glass' } : !punchedOut ? { label: 'Working', tone: 'glass' } : { label: 'Completed', tone: 'glass' };
+
+  let helper;
+  if (mode === 'done') helper = <>Attendance for today is complete. Total working time: <b className="text-white">{formatDuration(record.work_minutes)}</b>.</>;
+  else if (gpsBlocked) helper = 'Turn on location access to punch.';
+  else if (loc.key === 'ready') helper = <>You’re inside the office zone · <b className="text-white">{formatDistance(loc.distance)}</b> from office</>;
+  else if (loc.key === 'outside') helper = <>You’re <b className="text-white">{formatDistance(loc.distance)}</b> away. Move within {settings?.radius_m} m of the office.</>;
+  else if (loc.key === 'low-accuracy') helper = <>Weak GPS signal (±{Math.round(loc.accuracy)} m). Move near a window or step outside.</>;
+  else if (loc.key === 'locating') helper = 'Getting your location…';
+  else helper = 'Allow location access to punch.';
+
+  return (
+    <div className="bg-hero relative overflow-hidden rounded-[28px] p-5 text-white shadow-elevated sm:p-7">
+      <div className="bg-grid pointer-events-none absolute inset-0 opacity-50 [mask-image:radial-gradient(ellipse_at_top,black,transparent_70%)]" />
+      <div className="pointer-events-none absolute -top-24 -right-24 size-72 rounded-full bg-brand-500/25 blur-3xl" />
+
+      <div className="relative flex items-start justify-between gap-3">
+        <LiveClock />
+        <Badge tone={status.tone} dot pulse={mode === 'out'} className="mt-0.5 shrink-0">{status.label}</Badge>
+      </div>
+
+      <div className="relative my-6 sm:my-8">
+        <PunchButton mode={mode} loading={Boolean(punching)} disabled={gpsBlocked} progress={punchedIn ? worked / shiftMinutes : 0} onClick={() => onPunch(mode)} />
+      </div>
+
+      <p className="relative mx-auto max-w-sm text-center text-[13px] leading-relaxed text-navy-200">{helper}</p>
+
+      {todayInfo && (
+        <div className="relative mt-4 flex items-start gap-2.5 rounded-2xl bg-white/[0.07] px-4 py-3 text-[13px] text-navy-100 ring-1 ring-white/10">
+          <PartyPopper className="mt-0.5 size-4 shrink-0 text-brand-300" /> {todayInfo}
+        </div>
+      )}
+
+      {lastResult && !lastResult.ok && (
+        <div role="alert" className="relative mt-4 flex items-start gap-2.5 rounded-2xl bg-rose-500/15 px-4 py-3 text-[13px] text-rose-100 ring-1 ring-rose-300/30">
+          <MapPinOff className="mt-0.5 size-4 shrink-0 text-rose-300" />
+          <div>
+            <p className="font-semibold text-white">Attendance not recorded</p>
+            <p className="mt-0.5">{lastResult.message}</p>
+          </div>
+        </div>
+      )}
+
+      <div className="relative mt-6 grid grid-cols-3 gap-2 sm:gap-3">
+        {[
+          { label: 'Punch In', icon: LogIn, value: formatTime(record?.punch_in_at), note: record?.is_late ? 'Late' : null },
+          { label: 'Punch Out', icon: LogOut, value: formatTime(record?.punch_out_at) },
+          { label: 'Worked', icon: Timer, value: <LiveWorked record={record} /> },
+        ].map((t) => (
+          <div key={t.label} className="rounded-2xl bg-white/[0.07] px-3 py-3 ring-1 ring-white/10 sm:px-4">
+            <p className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider whitespace-nowrap text-navy-200 uppercase">
+              <t.icon className="hidden size-3.5 text-brand-300 sm:block" /> {t.label}
+            </p>
+            <p className="mt-1 truncate font-display text-[15px] font-bold text-white tabular-nums sm:text-lg">{t.value}</p>
+            {t.note && <p className="text-[10px] font-semibold text-amber-300">{t.note}</p>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function LocationCard({ geo, settings, loc }) {
   const ui = LOCATION_UI[loc.key];
-  const Icon = ui.icon;
   const pos = geo.position;
+  const blocked = loc.key === 'denied' || loc.key === 'unsupported' || loc.key === 'error';
 
   return (
-    <Card className="flex flex-col">
+    <Card>
       <CardHeader
-        title="GPS Location"
-        subtitle={settings?.office_name ? `${settings.office_name} · ${settings.radius_m} m zone` : 'Office geofence'}
+        title="Live location"
+        subtitle={`${settings?.office_name ?? 'Office'} · ${settings?.radius_m ?? 100} m zone`}
         icon={Navigation}
-        actions={
-          <Badge tone={ui.tone} dot pulse={loc.key === 'ready' || loc.key === 'locating'}>
-            {ui.label}
-          </Badge>
-        }
+        actions={<Badge tone={ui.tone} dot pulse={loc.key === 'ready' || loc.key === 'locating'}>{ui.label}</Badge>}
       />
-      <div className="flex flex-1 flex-col items-center gap-5 p-5 sm:flex-row lg:flex-col xl:flex-row">
-        <GeofenceRadar
-          office={settings}
-          position={pos}
-          radius={settings?.radius_m ?? 100}
-          maxAccuracy={settings?.max_accuracy_m ?? 50}
-          size={164}
-        />
-        <div className="w-full min-w-0 flex-1 space-y-3">
+      <div className="flex items-center gap-4 p-4 sm:gap-5 sm:p-5">
+        <GeofenceRadar office={settings} position={pos} radius={settings?.radius_m ?? 100} maxAccuracy={settings?.max_accuracy_m ?? 50} size={112} compact />
+        <div className="min-w-0 flex-1">
           {loc.distance != null ? (
             <>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-100">
-                  <p className="text-[11px] font-medium tracking-wide text-slate-500 uppercase">Distance</p>
-                  <p className={`mt-0.5 text-xl font-bold tabular-nums ${loc.inside ? 'text-emerald-600' : 'text-rose-600'}`}>
-                    {formatDistance(loc.distance)}
-                  </p>
-                </div>
-                <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-100">
-                  <p className="text-[11px] font-medium tracking-wide text-slate-500 uppercase">Accuracy</p>
-                  <p className={`mt-0.5 text-xl font-bold tabular-nums ${loc.accurate ? 'text-navy-900' : 'text-amber-600'}`}>
-                    ±{Math.round(loc.accuracy)} m
-                  </p>
-                </div>
-              </div>
-              <p className="text-xs text-slate-500">
-                {loc.key === 'ready' && 'You can punch now. Your location will be verified again by the server.'}
-                {loc.key === 'outside' && `Move within ${settings.radius_m} m of the office to punch.`}
-                {loc.key === 'low-accuracy' && `Accuracy must be ±${settings.max_accuracy_m} m or better. Go near a window or step outside briefly.`}
+              <p className="text-[10.5px] font-bold tracking-[0.08em] text-slate-400 uppercase">Distance from office</p>
+              <p className={`mt-0.5 font-display text-[30px] leading-none font-extrabold tabular-nums ${loc.inside ? 'text-emerald-600' : 'text-rose-600'}`}>
+                {formatDistance(loc.distance)}
               </p>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                <span>
-                  Updated <ReadingAge timestamp={pos?.timestamp} />
-                </span>
+              <p className="mt-2 text-xs text-slate-500">
+                <span className={loc.accurate ? 'font-semibold text-slate-700' : 'font-semibold text-amber-600'}>±{Math.round(loc.accuracy)} m</span> accuracy
+                <span className="mx-1.5 text-slate-300">•</span>
+                <ReadingAge timestamp={pos?.timestamp} />
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Button variant="soft" size="xs" icon={RefreshCw} onClick={geo.start}>Refresh</Button>
                 <a
                   href={mapsUrl(pos.coords.latitude, pos.coords.longitude)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-medium text-brand-600 hover:underline"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-navy-900"
                 >
-                  View on map
+                  Map <ExternalLink className="size-3" />
                 </a>
               </div>
             </>
+          ) : loc.key === 'idle' ? (
+            <>
+              <p className="text-sm text-slate-600">We need your location to confirm you are at the office.</p>
+              <Button size="sm" icon={LocateFixed} onClick={geo.start} className="mt-3">Allow location</Button>
+            </>
+          ) : loc.key === 'locating' ? (
+            <p className="flex items-center gap-2 text-sm text-slate-600">
+              <Loader2 className="size-4 animate-spin text-brand-500" /> Getting a GPS fix…
+            </p>
           ) : (
-            <div className="space-y-3">
-              {loc.key === 'idle' && (
-                <>
-                  <p className="text-sm text-slate-600">
-                    PQ ATTENDANCE needs your location to confirm you are at the office. Your location is only checked when you open this page and when you punch.
-                  </p>
-                  <Button icon={LocateFixed} onClick={geo.start} className="w-full sm:w-auto">Allow location access</Button>
-                </>
-              )}
-              {loc.key === 'locating' && (
-                <p className="text-sm text-slate-600">Getting a GPS fix… This can take a few seconds indoors.</p>
-              )}
-              {(loc.key === 'denied' || loc.key === 'unsupported' || loc.key === 'error') && (
-                <>
-                  <Alert tone="error" icon={ShieldAlert}>
-                    {geo.error?.message ||
-                      'Location permission is blocked. Open your browser’s site settings for this website, allow Location, then reload.'}
-                  </Alert>
-                  {loc.key === 'denied' && (
-                    <ul className="list-disc space-y-1 pl-5 text-xs text-slate-500">
-                      <li><b>Android / Chrome:</b> tap the icon left of the address bar → Permissions → Location → Allow.</li>
-                      <li><b>iPhone / Safari:</b> Settings → Privacy → Location Services → Safari Websites → While Using.</li>
-                    </ul>
-                  )}
-                  {loc.key !== 'unsupported' && (
-                    <Button variant="secondary" size="sm" icon={RefreshCw} onClick={() => window.location.reload()}>
-                      Reload page
-                    </Button>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-          {geo.watching && loc.distance != null && (
-            <button type="button" onClick={geo.start} className="inline-flex items-center gap-1.5 text-xs font-medium text-navy-600 hover:text-brand-600">
-              <RefreshCw className="size-3.5" /> Refresh location
-            </button>
+            <p className="text-sm font-medium text-rose-600">Location is not available.</p>
           )}
         </div>
       </div>
+      {blocked && (
+        <div className="space-y-3 border-t border-slate-100 p-4 sm:p-5">
+          <Alert tone="error" icon={ShieldAlert}>
+            {geo.error?.message || 'Location permission is blocked. Allow location for this site in your browser settings, then reload.'}
+          </Alert>
+          {loc.key === 'denied' && (
+            <ul className="space-y-1.5 text-xs text-slate-500">
+              <li><b className="text-slate-700">Android (Chrome):</b> tap the icon left of the address bar → Permissions → Location → Allow.</li>
+              <li><b className="text-slate-700">iPhone (Safari):</b> Settings → Privacy → Location Services → Safari Websites → While Using.</li>
+            </ul>
+          )}
+          {loc.key !== 'unsupported' && (
+            <Button variant="secondary" size="sm" icon={RefreshCw} onClick={() => window.location.reload()}>Reload page</Button>
+          )}
+        </div>
+      )}
     </Card>
   );
 }
 
-// ── Punch card ────────────────────────────────────────────────────────────
-function PunchCard({ record, settings, loc, punching, onPunch, lastResult, todayInfo }) {
-  const punchedIn = Boolean(record?.punch_in_at);
-  const punchedOut = Boolean(record?.punch_out_at);
-  const gpsBlocked = loc.key === 'denied' || loc.key === 'unsupported';
-
-  let state;
-  if (!punchedIn) state = { label: 'Not punched in', tone: 'slate' };
-  else if (!punchedOut) state = { label: 'Working', tone: 'blue' };
-  else state = { label: 'Day complete', tone: 'green' };
+function ShiftCard({ record, settings }) {
+  const now = useNow(30000);
+  const shiftMinutes = Math.max(60, toMinutes(settings.work_end_time) - toMinutes(settings.work_start_time));
+  const worked = liveWorkMinutes(record, now) ?? 0;
+  const pct = Math.min(100, Math.round((worked / shiftMinutes) * 100));
+  const steps = [
+    { label: 'Shift starts', value: formatClockTime(settings.work_start_time), note: `${settings.late_grace_minutes} min grace`, done: true, tone: 'slate' },
+    { label: 'Punched in', value: record?.punch_in_at ? formatTime(record.punch_in_at) : 'Pending', note: record?.is_late ? 'Late' : record?.punch_in_at ? 'On time' : null, done: Boolean(record?.punch_in_at), tone: record?.is_late ? 'amber' : 'green' },
+    { label: 'Punched out', value: record?.punch_out_at ? formatTime(record.punch_out_at) : 'Pending', done: Boolean(record?.punch_out_at), tone: 'green' },
+    { label: 'Shift ends', value: formatClockTime(settings.work_end_time), done: false, tone: 'slate' },
+  ];
+  const dot = { green: 'bg-emerald-500 ring-emerald-100', amber: 'bg-amber-500 ring-amber-100', slate: 'bg-navy-900 ring-navy-100' };
 
   return (
-    <Card className="overflow-hidden">
-      <div className="relative overflow-hidden bg-linear-to-br from-navy-800 via-navy-900 to-navy-950 px-5 py-6 sm:px-7">
-        <div className="pointer-events-none absolute -top-16 -right-10 size-56 rounded-full bg-brand-400/20 blur-2xl" />
-        <div className="pointer-events-none absolute right-6 bottom-4 hidden size-24 rounded-full border border-brand-300/20 sm:block" />
-        <div className="relative flex flex-wrap items-end justify-between gap-4">
-          <LiveClock />
-          <div className="flex flex-col items-start gap-2 sm:items-end">
-            <Badge tone={state.tone} dot pulse={state.tone === 'blue'}>{state.label}</Badge>
-            {settings && (
-              <p className="text-xs text-navy-200">
-                Office hours {formatClockTime(settings.work_start_time)} – {formatClockTime(settings.work_end_time)}
-              </p>
-            )}
+    <Card>
+      <CardHeader title="Today’s shift" subtitle={`${formatClockTime(settings.work_start_time)} – ${formatClockTime(settings.work_end_time)}`} icon={Clock3} tone="violet" />
+      <div className="p-4 sm:p-5">
+        <div className="mb-5">
+          <div className="mb-2 flex items-center justify-between text-xs">
+            <span className="font-semibold text-slate-500">Shift progress</span>
+            <span className="font-bold text-navy-950 tabular-nums">{pct}%</span>
+          </div>
+          <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+            <div className="h-full rounded-full bg-linear-to-r from-brand-400 to-brand-600 transition-all duration-700" style={{ width: `${pct}%` }} />
           </div>
         </div>
-      </div>
-
-      <div className="p-5 sm:p-7">
-        {todayInfo && (
-          <Alert tone="info" icon={PartyPopper} className="mb-5">
-            {todayInfo}
-          </Alert>
-        )}
-
-        <div className="grid grid-cols-3 gap-3">
-          <div className="rounded-2xl bg-emerald-50/70 p-3 ring-1 ring-emerald-100 sm:p-4">
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-emerald-700 uppercase">
-              <LogIn className="size-3.5" /> Punch In
-            </p>
-            <p className="mt-1 text-lg font-bold text-navy-950 tabular-nums sm:text-xl">{formatTime(record?.punch_in_at)}</p>
-            {record?.is_late && <p className="mt-0.5 text-xs font-medium text-amber-600">Late arrival</p>}
-          </div>
-          <div className="rounded-2xl bg-rose-50/60 p-3 ring-1 ring-rose-100 sm:p-4">
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-rose-700 uppercase">
-              <LogOut className="size-3.5" /> Punch Out
-            </p>
-            <p className="mt-1 text-lg font-bold text-navy-950 tabular-nums sm:text-xl">{formatTime(record?.punch_out_at)}</p>
-          </div>
-          <div className="rounded-2xl bg-brand-50 p-3 ring-1 ring-brand-100 sm:p-4">
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-brand-700 uppercase">
-              <Timer className="size-3.5" /> Worked
-            </p>
-            <p className="mt-1 text-lg font-bold text-navy-950 sm:text-xl">
-              <LiveWorked record={record} />
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-6 grid gap-3 sm:grid-cols-2">
-          <Button
-            size="lg"
-            variant="success"
-            icon={Fingerprint}
-            className="h-14 w-full text-base"
-            loading={punching === 'in'}
-            disabled={punchedIn || Boolean(punching) || gpsBlocked}
-            onClick={() => onPunch('in')}
-          >
-            {punching === 'in' ? 'Verifying location…' : punchedIn ? 'Punched In' : 'Punch In'}
-          </Button>
-          <Button
-            size="lg"
-            variant="danger"
-            icon={Fingerprint}
-            className="h-14 w-full text-base"
-            loading={punching === 'out'}
-            disabled={!punchedIn || punchedOut || Boolean(punching) || gpsBlocked}
-            onClick={() => onPunch('out')}
-          >
-            {punching === 'out' ? 'Verifying location…' : punchedOut ? 'Punched Out' : 'Punch Out'}
-          </Button>
-        </div>
-
-        {lastResult && !lastResult.ok && (
-          <Alert tone="error" icon={MapPinOff} title="Attendance not recorded" className="mt-4">
-            {lastResult.message}
-          </Alert>
-        )}
-        {punchedOut && (
-          <Alert tone="success" icon={CheckCircle2} className="mt-4">
-            Attendance for today is complete. Total working time: <b>{formatDuration(record.work_minutes)}</b>.
-          </Alert>
-        )}
-        {!punchedIn && !gpsBlocked && loc.key === 'outside' && (
-          <p className="mt-3 text-center text-xs text-slate-500">You appear to be outside the office zone. Punch In will be rejected until you are within {settings?.radius_m} m.</p>
-        )}
-        <p className="mt-4 flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-400">
-          <ShieldAlert className="size-3" /> Location, accuracy and time are verified on the server. Every attempt is logged.
-        </p>
+        <ol className="relative space-y-4 before:absolute before:top-2 before:bottom-2 before:left-[5px] before:w-px before:bg-slate-200">
+          {steps.map((s) => (
+            <li key={s.label} className="relative flex items-center gap-3.5 pl-0">
+              <span className={`relative z-[1] size-[11px] shrink-0 rounded-full ring-4 ${s.done ? dot[s.tone] : 'bg-white ring-slate-100 outline-2 outline-slate-300'}`} />
+              <span className="flex-1 text-sm text-slate-600">{s.label}</span>
+              {s.note && <span className={`text-[11px] font-semibold ${s.note === 'Late' ? 'text-amber-600' : 'text-slate-400'}`}>{s.note}</span>}
+              <span className={`text-sm font-bold tabular-nums ${s.value === 'Pending' ? 'text-slate-400' : 'text-navy-950'}`}>{s.value}</span>
+            </li>
+          ))}
+        </ol>
       </div>
     </Card>
   );
@@ -336,20 +361,19 @@ export default function EmployeeDashboard() {
     setRecords(data ?? []);
   }, [employee.id, monthKey, today]);
 
-  useEffect(() => {
-    let alive = true;
+  const reload = useCallback(() => {
     setStatus('loading');
     load()
-      .then(() => alive && setStatus('ready'))
+      .then(() => setStatus('ready'))
       .catch((e) => {
-        if (!alive) return;
         setError(e);
         setStatus('error');
       });
-    return () => {
-      alive = false;
-    };
   }, [load]);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
 
   const todayRecord = records.find((r) => r.attendance_date === today) ?? null;
 
@@ -392,9 +416,11 @@ export default function EmployeeDashboard() {
     }
   };
 
-  const onPunch = (action) => (action === 'out' ? setConfirmOut(true) : doPunch('in'));
+  const onPunch = (mode) => {
+    if (mode === 'out') setConfirmOut(true);
+    else if (mode === 'in') doPunch('in');
+  };
 
-  // Monthly summary & recent days
   const monthDays = useMemo(
     () => buildMonthDays({ monthKey, todayKey: today, records: records.filter((r) => r.attendance_date.startsWith(monthKey)), settings, holidays, employee }),
     [monthKey, today, records, settings, holidays, employee],
@@ -404,10 +430,9 @@ export default function EmployeeDashboard() {
     const byDate = new Map(records.map((r) => [r.attendance_date, r]));
     const holidayMap = holidayMapOf(holidays);
     const joinKey = joinDateKey(employee);
-    return Array.from({ length: 7 }, (_, i) => addDays(today, -i)).map((dateKey) => ({
-      dateKey,
-      ...dayStatus({ dateKey, todayKey: today, record: byDate.get(dateKey), settings, holidayMap, joinKey }),
-    })).filter((d) => d.status !== 'not_joined');
+    return Array.from({ length: 7 }, (_, i) => addDays(today, -i))
+      .map((dateKey) => ({ dateKey, ...dayStatus({ dateKey, todayKey: today, record: byDate.get(dateKey), settings, holidayMap, joinKey }) }))
+      .filter((d) => d.status !== 'not_joined');
   }, [records, holidays, employee, today, settings]);
 
   const todayStatus = monthDays.find((d) => d.dateKey === today);
@@ -420,27 +445,31 @@ export default function EmployeeDashboard() {
   const now = useNow(60000);
 
   if (status === 'loading' || !settings) return <PageLoader label="Loading your dashboard…" />;
-  if (status === 'error') return <ErrorState error={error} onRetry={() => { setStatus('loading'); load().then(() => setStatus('ready')).catch((e) => { setError(e); setStatus('error'); }); }} />;
+  if (status === 'error') return <Card><ErrorState error={error} onRetry={reload} /></Card>;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       {/* Greeting */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-sm font-medium text-brand-600">{greetingFor(now)},</p>
-          <h1 className="text-2xl font-bold tracking-tight text-navy-950 sm:text-[28px]">{employee.full_name}</h1>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-500">
-            <span className="rounded-lg bg-navy-900 px-2 py-0.5 font-mono text-xs font-semibold tracking-wider text-white">{employee.employee_code}</span>
-            {employee.designation && <span>{employee.designation}</span>}
-            {employee.department && <span className="text-slate-300">•</span>}
-            {employee.department && <span>{employee.department}</span>}
+      <div className="flex items-center gap-4">
+        <Avatar name={employee.full_name} size="lg" className="hidden sm:flex" />
+        <div className="min-w-0">
+          <p className="text-[13px] font-semibold text-brand-600">{greetingFor(now)},</p>
+          <h1 className="truncate text-[26px] leading-tight font-extrabold tracking-tight text-navy-950 sm:text-[30px]">{employee.full_name}</h1>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-slate-500">
+            <span className="rounded-lg bg-navy-900 px-2 py-0.5 font-mono text-[11px] font-bold tracking-wider text-white">{employee.employee_code}</span>
+            {[employee.designation, employee.department].filter(Boolean).map((t, i) => (
+              <span key={t} className="flex items-center gap-2">
+                {i > 0 && <span className="size-1 rounded-full bg-slate-300" />}
+                {t}
+              </span>
+            ))}
           </div>
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-5">
-        <div className="lg:col-span-3">
-          <PunchCard
+      <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-12">
+        <div className="lg:col-span-7">
+          <HeroCard
             record={todayRecord}
             settings={settings}
             loc={loc}
@@ -450,67 +479,57 @@ export default function EmployeeDashboard() {
             todayInfo={todayInfo}
           />
         </div>
-        <div className="lg:col-span-2">
+        <div className="space-y-5 sm:space-y-6 lg:col-span-5">
           <LocationCard geo={geo} settings={settings} loc={loc} />
+          <ShiftCard record={todayRecord} settings={settings} />
         </div>
       </div>
 
       {/* Monthly summary */}
-      <div>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-navy-950">{monthLabel(monthKey)} summary</h2>
-          <Link to="/history" className="inline-flex items-center gap-1 text-sm font-medium text-brand-600 hover:text-brand-700">
+      <section>
+        <div className="mb-3 flex items-end justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-extrabold tracking-tight text-navy-950">This month</h2>
+            <p className="text-xs text-slate-500">{monthLabel(monthKey)}</p>
+          </div>
+          <Link to="/history" className="inline-flex items-center gap-1 text-sm font-semibold text-brand-600 hover:text-brand-700">
             Full history <ArrowRight className="size-4" />
           </Link>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-          <StatCard label="Present days" value={summary.present} hint={`of ${summary.workingDays} working days so far`} icon={CalendarCheck2} tone="green" />
-          <StatCard label="Absent days" value={summary.absent} hint="Working days without punch in" icon={CalendarX2} tone="red" />
-          <StatCard label="Late days" value={summary.late} hint={`After ${formatClockTime(settings.work_start_time)} + ${settings.late_grace_minutes} min`} icon={AlarmClock} tone="amber" />
+          <StatCard label="Present days" value={summary.present} hint={`of ${summary.workingDays} working days`} icon={CalendarCheck2} tone="green" />
+          <StatCard label="Absent days" value={summary.absent} hint="Working days missed" icon={CalendarX2} tone="red" />
+          <StatCard label="Late days" value={summary.late} hint={`After ${formatClockTime(settings.work_start_time)} + ${settings.late_grace_minutes}m`} icon={AlarmClock} tone="amber" />
           <StatCard label="Total hours" value={formatDuration(summary.totalMinutes)} hint={summary.avgMinutes != null ? `Avg ${formatDuration(summary.avgMinutes)} / day` : 'No completed days yet'} icon={Hourglass} tone="blue" />
         </div>
-      </div>
+      </section>
 
-      {/* Recent attendance */}
+      {/* Recent activity */}
       <Card>
-        <CardHeader title="Recent attendance" subtitle="Last 7 days" icon={CalendarDays} />
-        <TableWrap>
-          <table className="table-modern">
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Punch In</th>
-                <th>Punch Out</th>
-                <th>Hours</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recent.map((d) => (
-                <tr key={d.dateKey}>
-                  <td>
-                    <p className="font-medium text-slate-900">{formatDateKey(d.dateKey)}</p>
-                    <p className="text-xs text-slate-500">{d.dateKey === today ? 'Today' : weekdayShort(d.dateKey)}</p>
-                  </td>
-                  <td className="tabular-nums">{formatTime(d.record?.punch_in_at)}</td>
-                  <td className="tabular-nums">{formatTime(d.record?.punch_out_at)}</td>
-                  <td className="tabular-nums">
-                    {d.record?.punch_in_at ? <LiveWorked record={d.record} /> : '—'}
-                  </td>
-                  <td><DayStatusBadges day={d} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableWrap>
+        <CardHeader
+          title="Recent activity"
+          subtitle="Last 7 days"
+          icon={CalendarCheck2}
+          tone="emerald"
+          actions={<Link to="/history" className="text-sm font-semibold text-brand-600 hover:text-brand-700">View all</Link>}
+        />
+        <div className="divide-y divide-slate-100">
+          {recent.map((d) => (
+            <DayRow key={d.dateKey} day={d} todayKey={today} live={d.status === 'working' ? <>Working · <LiveWorked record={d.record} /></> : undefined} />
+          ))}
+        </div>
       </Card>
+
+      <p className="flex items-center justify-center gap-1.5 pb-2 text-center text-[11px] text-slate-400">
+        <ShieldCheck className="size-3.5" /> Location, accuracy and time are verified on the server. Every attempt is logged.
+      </p>
 
       <Modal
         open={confirmOut}
         onClose={() => setConfirmOut(false)}
         title="Punch out now?"
         description="You can punch out only once per day."
-        icon={Clock3}
+        icon={LogOut}
         size="sm"
         footer={
           <>
@@ -519,16 +538,21 @@ export default function EmployeeDashboard() {
           </>
         }
       >
-        <div className="rounded-2xl bg-slate-50 p-4 text-sm ring-1 ring-slate-100">
-          <div className="flex justify-between">
-            <span className="text-slate-500">Punched in at</span>
-            <span className="font-semibold text-navy-950">{formatTime(todayRecord?.punch_in_at)}</span>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200/60">
+            <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Punched in</p>
+            <p className="mt-1 font-display text-xl font-extrabold text-navy-950 tabular-nums">{formatTime(todayRecord?.punch_in_at)}</p>
           </div>
-          <div className="mt-2 flex justify-between">
-            <span className="text-slate-500">Worked so far</span>
-            <span className="font-semibold text-navy-950"><LiveWorked record={todayRecord} /></span>
+          <div className="rounded-2xl bg-brand-50 p-4 ring-1 ring-brand-100">
+            <p className="text-[11px] font-semibold tracking-wide text-brand-700 uppercase">Worked so far</p>
+            <p className="mt-1 font-display text-xl font-extrabold text-navy-950"><LiveWorked record={todayRecord} /></p>
           </div>
         </div>
+        {loc.key !== 'ready' && loc.key !== 'locating' && (
+          <Alert tone="warning" icon={TriangleAlert} className="mt-4">
+            Your location will be checked again. Make sure you are within {settings.radius_m} m of the office.
+          </Alert>
+        )}
       </Modal>
     </div>
   );
