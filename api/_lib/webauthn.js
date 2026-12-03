@@ -23,7 +23,7 @@ export function webauthnConfig(req) {
     if (isProduction) throw new HttpError(500, 'Device verification is not configured: set WEBAUTHN_ORIGINS.');
     origins.push(hostname === 'localhost' || hostname === '127.0.0.1' ? `http://${host}` : `https://${host}`);
   }
-  return { rpID, rpName: 'PQ ATTENDANCE', origins };
+  return { rpID, rpName: 'Positive Quadrant Technologies', origins };
 }
 
 /** Reads the challenge the browser signed, from clientDataJSON (verified again by the library). */

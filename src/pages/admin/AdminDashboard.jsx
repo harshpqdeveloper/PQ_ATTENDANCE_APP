@@ -53,7 +53,7 @@ function OverviewCard({ stats }) {
             />
             <defs>
               <linearGradient id="overview-ring" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stopColor="#93c5fd" />
+                <stop offset="0" stopColor="#6dd9d4" />
                 <stop offset="1" stopColor="#34d399" />
               </linearGradient>
             </defs>

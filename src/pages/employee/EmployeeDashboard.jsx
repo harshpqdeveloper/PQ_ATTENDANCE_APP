@@ -104,7 +104,7 @@ const LOCATION_UI = {
 const PUNCH_STYLES = {
   in: { label: 'Punch In', sub: 'Tap to verify & punch', grad: 'from-emerald-400 via-emerald-500 to-emerald-600', ring: '#34d399', glow: 'shadow-[0_20px_50px_-12px_rgb(16_185_129/0.75)]', icon: Fingerprint },
   out: { label: 'Punch Out', sub: 'Tap to end your day', grad: 'from-rose-400 via-rose-500 to-rose-600', ring: '#fb7185', glow: 'shadow-[0_20px_50px_-12px_rgb(244_63_94/0.7)]', icon: Fingerprint },
-  done: { label: 'Day complete', sub: 'See you tomorrow', grad: 'from-brand-400 via-brand-500 to-brand-600', ring: '#60a5fa', glow: 'shadow-[0_20px_50px_-12px_rgb(59_130_246/0.7)]', icon: CheckCircle2 },
+  done: { label: 'Day complete', sub: 'See you tomorrow', grad: 'from-brand-400 via-brand-500 to-brand-600', ring: '#3fc3bf', glow: 'shadow-[0_20px_50px_-12px_rgb(43_176_174/0.7)]', icon: CheckCircle2 },
 };
 
 function PunchButton({ mode, loading, disabled, progress, onClick }) {

@@ -1,6 +1,6 @@
 import { AlertTriangle, Inbox, Loader2, RefreshCw } from 'lucide-react';
 import { Button } from './Button';
-import { LogoMark } from '../Logo';
+import { LogoMark, Wordmark } from '../Logo';
 import { errorMessage } from '../../lib/errors';
 
 export function Spinner({ className = 'size-5' }) {
@@ -40,12 +40,12 @@ export function FullScreenLoader() {
     <div className="flex min-h-dvh items-center justify-center bg-canvas" role="status" aria-label="Loading">
       <div className="flex flex-col items-center gap-5">
         <div className="relative">
-          <span className="absolute inset-0 animate-pulse-ring rounded-[22px] bg-brand-400/40" />
+          <span className="absolute inset-0 animate-pulse-ring rounded-full bg-brand-400/40" />
           <LogoMark className="relative size-16 drop-shadow-xl" />
         </div>
-        <div className="text-center">
-          <p className="font-display text-sm font-bold tracking-[0.14em] text-navy-950">PQ ATTENDANCE</p>
-          <p className="mt-1 text-xs text-slate-500">Preparing your workspace…</p>
+        <div className="flex flex-col items-center text-center">
+          <Wordmark tagline={false} className="h-7 w-auto" />
+          <p className="mt-2 text-xs text-slate-500">Preparing your workspace…</p>
         </div>
       </div>
     </div>

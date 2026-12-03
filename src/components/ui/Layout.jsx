@@ -78,13 +78,14 @@ export function TableWrap({ children, className = '' }) {
   return <div className={`scrollbar-thin overflow-x-auto ${className}`}>{children}</div>;
 }
 
+// On-brand mix: company teal leads, with a few neighbours so people stay distinguishable.
 const AVATAR_GRADIENTS = [
-  'from-sky-400 to-blue-600',
-  'from-indigo-400 to-violet-600',
-  'from-cyan-400 to-sky-600',
-  'from-blue-500 to-navy-700',
-  'from-violet-400 to-indigo-600',
-  'from-teal-400 to-cyan-600',
+  'from-brand-400 to-brand-700',
+  'from-emerald-400 to-teal-700',
+  'from-cyan-400 to-brand-600',
+  'from-slate-500 to-navy-800',
+  'from-amber-400 to-orange-600',
+  'from-teal-500 to-navy-700',
 ];
 
 export function Avatar({ name, size = 'md', className = '' }) {

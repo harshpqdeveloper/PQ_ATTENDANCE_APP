@@ -9,6 +9,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useNow } from '../../hooks/useNow';
 import { formatTime } from '../../lib/time';
+import { APP_NAME } from '../../lib/config';
 
 const isActivePath = (item, pathname) => (item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(`${item.to}/`));
 
@@ -44,11 +45,11 @@ function Sidebar({ items, portal }) {
   }
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-30 hidden w-[272px] flex-col border-r border-slate-200/70 bg-white lg:flex">
+    <aside className="bg-sidebar fixed inset-y-0 left-0 z-30 hidden w-[272px] flex-col border-r border-white/[0.06] lg:flex">
       <div className="px-6 pt-6 pb-5">
-        <Logo />
+        <Logo light />
       </div>
-      <div className="mx-4 mb-2 flex items-center gap-2 rounded-xl bg-linear-to-r from-navy-900 to-navy-800 px-3 py-2.5 text-xs font-semibold text-white shadow-soft">
+      <div className="mx-4 mb-2 flex items-center gap-2 rounded-xl bg-white/[0.05] px-3 py-2.5 text-xs font-semibold text-white ring-1 ring-white/10">
         {portal === 'admin' ? <ShieldCheck className="size-4 text-brand-300" /> : <IdCard className="size-4 text-brand-300" />}
         {portal === 'admin' ? 'Admin Console' : 'Employee Portal'}
         <span className="ml-auto size-1.5 rounded-full bg-emerald-400 shadow-[0_0_0_3px_rgb(52_211_153/0.25)]" />
@@ -57,7 +58,7 @@ function Sidebar({ items, portal }) {
       <nav className="scrollbar-thin flex-1 overflow-y-auto px-4 py-3" aria-label="Main navigation">
         {groups.map((group) => (
           <div key={group.name} className="mb-5">
-            <p className="mb-2 px-3 text-[10.5px] font-bold tracking-[0.12em] text-slate-400 uppercase">{group.name}</p>
+            <p className="mb-2 px-3 text-[10.5px] font-bold tracking-[0.12em] text-slate-500 uppercase">{group.name}</p>
             <div className="flex flex-col gap-1">
               {group.items.map((item) => {
                 const active = isActivePath(item, pathname);
@@ -69,11 +70,11 @@ function Sidebar({ items, portal }) {
                     end={item.end}
                     className={`group flex h-10 items-center gap-3 rounded-xl px-3 text-sm font-semibold transition ${
                       active
-                        ? 'bg-navy-900 text-white shadow-[0_8px_18px_-10px_rgb(8_18_43/0.8)]'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-navy-950'
+                        ? 'bg-brand-600 text-white shadow-[0_10px_22px_-12px_rgb(43_176_174/0.9)]'
+                        : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
                     }`}
                   >
-                    <Icon className={`size-[18px] ${active ? 'text-brand-300' : 'text-slate-400 group-hover:text-navy-700'}`} />
+                    <Icon className={`size-[18px] ${active ? 'text-white' : 'text-slate-500 group-hover:text-brand-300'}`} />
                     {item.label}
                   </NavLink>
                 );
@@ -83,17 +84,17 @@ function Sidebar({ items, portal }) {
         ))}
       </nav>
 
-      <div className="border-t border-slate-100 p-4">
-        <div className="flex items-center gap-3 rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/60">
+      <div className="border-t border-white/[0.06] p-4">
+        <div className="flex items-center gap-3 rounded-2xl bg-white/[0.04] p-3 ring-1 ring-white/10">
           <Avatar name={identity.name} />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-bold text-navy-950">{identity.name || '—'}</p>
-            <p className="truncate text-xs text-slate-500">{identity.role}</p>
+            <p className="truncate text-sm font-bold text-white">{identity.name || '—'}</p>
+            <p className="truncate text-xs text-slate-400">{identity.role}</p>
           </div>
           <button
             type="button"
             onClick={handleSignOut}
-            className="rounded-xl p-2 text-slate-400 transition hover:bg-white hover:text-rose-600 hover:shadow-soft"
+            className="rounded-xl p-2 text-slate-400 transition hover:bg-white/10 hover:text-rose-400"
             title="Sign out"
             aria-label="Sign out"
           >
@@ -183,16 +184,16 @@ function BottomNav({ items, portal, onMore }) {
 
   const tab = (active, Icon, label) => (
     <>
-      <span className={`flex h-8 w-14 items-center justify-center rounded-full transition ${active ? 'bg-navy-900 text-white shadow-[0_6px_14px_-6px_rgb(8_18_43/0.7)]' : 'text-slate-400'}`}>
+      <span className={`flex h-8 w-14 items-center justify-center rounded-full transition ${active ? 'bg-brand-600 text-white shadow-[0_6px_16px_-6px_rgb(43_176_174/0.8)]' : 'text-slate-400'}`}>
         <Icon className="size-[19px]" />
       </span>
-      <span className={`text-[10.5px] font-semibold ${active ? 'text-navy-950' : 'text-slate-500'}`}>{label}</span>
+      <span className={`text-[10.5px] font-semibold ${active ? 'text-white' : 'text-slate-400'}`}>{label}</span>
     </>
   );
 
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/70 bg-white/90 pb-safe shadow-[0_-8px_30px_-12px_rgb(15_23_42/0.15)] backdrop-blur-xl lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.08] bg-navy-950/95 pb-safe shadow-[0_-8px_30px_-12px_rgb(15_23_42/0.45)] backdrop-blur-xl lg:hidden"
       aria-label="Bottom navigation"
     >
       <div className="mx-auto flex max-w-lg items-stretch justify-around px-2 pt-2 pb-1.5">
@@ -269,7 +270,7 @@ export function AppShell({ items, portal, title }) {
   }, [location.pathname]);
 
   useEffect(() => {
-    document.title = `${current?.label ?? title} · PQ ATTENDANCE`;
+    document.title = `${current?.label ?? title} · ${APP_NAME}`;
   }, [current, title]);
 
   return (
@@ -277,14 +278,14 @@ export function AppShell({ items, portal, title }) {
       <Sidebar items={items} portal={portal} />
 
       <div className="lg:pl-[272px]">
-        <header className="sticky top-0 z-30 border-b border-slate-200/60 bg-white/80 pt-safe backdrop-blur-xl">
+        <header className="sticky top-0 z-30 border-b border-slate-300/50 bg-canvas/85 pt-safe backdrop-blur-xl">
           <div className="mx-auto flex h-16 max-w-[1240px] items-center gap-3 px-4 sm:px-6 lg:px-10">
             <LogoMark className="size-9 shrink-0 lg:hidden" />
             <div className="min-w-0 flex-1">
               <p className="truncate font-display text-[15px] font-bold text-navy-950 lg:text-base">{current?.label ?? title}</p>
               <p className="truncate text-[11px] text-slate-500 lg:text-xs">
                 {portal === 'admin' ? 'Admin Console' : 'Employee Portal'}
-                <span className="hidden sm:inline"> · PQ ATTENDANCE</span>
+                <span className="hidden sm:inline"> · {APP_NAME}</span>
               </p>
             </div>
             <div className="hidden sm:block">

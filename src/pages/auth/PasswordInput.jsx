@@ -6,7 +6,7 @@ export function PasswordInput({ label = 'Password', value, onChange, autoComplet
   const id = useId();
   return (
     <div>
-      <label htmlFor={id} className="mb-1.5 block text-[13px] font-semibold text-slate-700">{label}</label>
+      <label htmlFor={id} className="mb-1.5 block text-[13px] font-semibold text-slate-300">{label}</label>
       <div className="relative">
         <KeyRound className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-slate-400" />
         <input
@@ -21,7 +21,7 @@ export function PasswordInput({ label = 'Password', value, onChange, autoComplet
         <button
           type="button"
           onClick={() => setShow((s) => !s)}
-          className="absolute inset-y-0 right-0 flex w-12 items-center justify-center text-slate-400 transition hover:text-slate-600"
+          className="absolute inset-y-0 right-0 flex w-12 items-center justify-center text-slate-400 transition hover:text-slate-200"
           aria-label={show ? 'Hide password' : 'Show password'}
         >
           {show ? <EyeOff className="size-[18px]" /> : <Eye className="size-[18px]" />}
@@ -35,7 +35,7 @@ export function PasswordInput({ label = 'Password', value, onChange, autoComplet
 export function AuthInput({ id, label, icon: Icon, className = '', ...props }) {
   return (
     <div>
-      <label htmlFor={id} className="mb-1.5 block text-[13px] font-semibold text-slate-700">{label}</label>
+      <label htmlFor={id} className="mb-1.5 block text-[13px] font-semibold text-slate-300">{label}</label>
       <div className="relative">
         <Icon className="pointer-events-none absolute top-1/2 left-4 size-[18px] -translate-y-1/2 text-slate-400" />
         <input id={id} className={`input h-12 rounded-2xl pl-11 text-[15px] ${className}`} {...props} />

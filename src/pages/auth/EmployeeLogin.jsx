@@ -22,7 +22,7 @@ export default function EmployeeLogin() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    document.title = 'Employee Login · PQ ATTENDANCE';
+    document.title = 'Employee Login · Positive Quadrant Technologies';
   }, []);
 
   useEffect(() => {
@@ -77,7 +77,7 @@ export default function EmployeeLogin() {
       title="Welcome back"
       subtitle="Sign in with the Employee ID and password provided by your administrator."
       footer={
-        <p className="flex items-start gap-2.5 text-sm text-slate-500">
+        <p className="flex items-start gap-2.5 text-sm text-slate-400">
           <LifeBuoy className="mt-0.5 size-4 shrink-0 text-brand-500" />
           Forgot your password? Ask your administrator to reset it for you.
         </p>

@@ -3,10 +3,12 @@ import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 
 const VARIANTS = {
+  // Company teal pill, like the "Enquiry" button on positivequadrant.in.
   primary:
-    'bg-linear-to-b from-navy-800 to-navy-950 text-white shadow-[0_1px_0_rgb(255_255_255/0.12)_inset,0_8px_20px_-8px_rgb(8_18_43/0.6)] hover:from-navy-700 hover:to-navy-900 active:scale-[0.98] disabled:from-navy-300 disabled:to-navy-300 disabled:shadow-none',
+    'bg-brand-600 text-white shadow-[0_1px_0_rgb(255_255_255/0.14)_inset,0_10px_22px_-10px_rgb(11_125_122/0.75)] hover:bg-brand-700 active:scale-[0.98] disabled:bg-brand-200 disabled:text-white disabled:shadow-none',
+  // Bright teal with dark text: for use on dark (bg-hero) cards.
   accent:
-    'bg-linear-to-b from-brand-500 to-brand-600 text-white shadow-[0_1px_0_rgb(255_255_255/0.2)_inset,0_8px_20px_-8px_rgb(37_99_235/0.7)] hover:from-brand-500 hover:to-brand-700 active:scale-[0.98] disabled:from-brand-300 disabled:to-brand-300 disabled:shadow-none',
+    'bg-brand-400 text-navy-950 shadow-[0_10px_22px_-10px_rgb(43_176_174/0.8)] hover:bg-brand-300 active:scale-[0.98] disabled:bg-brand-200 disabled:text-navy-500 disabled:shadow-none',
   secondary:
     'bg-white text-navy-900 shadow-soft ring-1 ring-inset ring-slate-200 hover:bg-slate-50 hover:ring-slate-300 active:scale-[0.98] disabled:text-slate-400',
   soft: 'bg-brand-50 text-brand-700 hover:bg-brand-100 active:scale-[0.98] disabled:text-slate-400',
@@ -19,11 +21,11 @@ const VARIANTS = {
 };
 
 const SIZES = {
-  xs: 'h-8 gap-1.5 rounded-lg px-2.5 text-xs',
-  sm: 'h-9 gap-1.5 rounded-xl px-3.5 text-sm',
-  md: 'h-11 gap-2 rounded-xl px-4.5 text-sm sm:h-10',
-  lg: 'h-12 gap-2 rounded-2xl px-6 text-[15px]',
-  icon: 'size-10 rounded-xl sm:size-9',
+  xs: 'h-8 gap-1.5 rounded-full px-3 text-xs',
+  sm: 'h-9 gap-1.5 rounded-full px-4 text-sm',
+  md: 'h-11 gap-2 rounded-full px-5 text-sm sm:h-10',
+  lg: 'h-12 gap-2 rounded-full px-7 text-[15px]',
+  icon: 'size-10 rounded-full sm:size-9',
 };
 
 export function buttonClasses(variant = 'primary', size = 'md', className = '') {

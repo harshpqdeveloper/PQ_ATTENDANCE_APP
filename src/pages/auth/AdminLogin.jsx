@@ -17,7 +17,7 @@ export default function AdminLogin() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    document.title = 'Admin Login · PQ ATTENDANCE';
+    document.title = 'Admin Login · Positive Quadrant Technologies';
   }, []);
 
   if (!submitting && status === 'ready' && session && admin) return <Navigate to="/admin" replace />;
@@ -55,7 +55,7 @@ export default function AdminLogin() {
       title="Admin Console"
       subtitle="Restricted area. Every administrative action is recorded in the audit log."
       footer={
-        <p className="flex items-start gap-2.5 text-sm text-slate-500">
+        <p className="flex items-start gap-2.5 text-sm text-slate-400">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-brand-500" />
           Access is limited to authorised administrators of your organisation.
         </p>

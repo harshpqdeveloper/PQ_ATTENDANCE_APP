@@ -290,7 +290,7 @@ export default function SettingsPage() {
                 hint="Rejects old / replayed readings. 0 disables the check."
               />
               <Alert tone="info" className="sm:col-span-2">
-                Browser GPS can be spoofed by determined users with special apps. PQ ATTENDANCE verifies distance, accuracy and freshness on the server, rate-limits attempts and flags suspicious readings in Location logs — review them regularly.
+                Browser GPS can be spoofed by determined users with special apps. The attendance system verifies distance, accuracy and freshness on the server, rate-limits attempts and flags suspicious readings in Location logs — review them regularly.
               </Alert>
             </div>
           </Card>
