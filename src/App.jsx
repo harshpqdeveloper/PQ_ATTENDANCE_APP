@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import {
-  BarChart3, CalendarDays, ClipboardList, Home, LayoutDashboard, MapPinned, ScrollText, Settings, UserRound, Users,
+  BarChart3, CalendarDays, ClipboardList, Home, LayoutDashboard, MapPinned, ScrollText, Settings, Smartphone, UserRound, Users,
 } from 'lucide-react';
 import { AuthProvider } from './context/AuthContext';
 import { OfficeProvider, useOffice } from './context/OfficeContext';
@@ -25,6 +25,7 @@ const ReportsPage = lazy(() => import('./pages/admin/ReportsPage'));
 const LocationLogsPage = lazy(() => import('./pages/admin/LocationLogsPage'));
 const AuditLogsPage = lazy(() => import('./pages/admin/AuditLogsPage'));
 const SettingsPage = lazy(() => import('./pages/admin/SettingsPage'));
+const DevicesPage = lazy(() => import('./pages/admin/DevicesPage'));
 
 const EMPLOYEE_NAV = [
   { to: '/', label: 'Dashboard', mobileLabel: 'Home', icon: Home, end: true, group: 'Attendance', mobile: true },
@@ -36,6 +37,7 @@ const ADMIN_NAV = [
   { to: '/admin', label: 'Dashboard', mobileLabel: 'Home', icon: LayoutDashboard, end: true, group: 'Overview', mobile: true },
   { to: '/admin/employees', label: 'Employees', mobileLabel: 'Staff', icon: Users, group: 'Management', mobile: true },
   { to: '/admin/attendance', label: 'Attendance', icon: ClipboardList, group: 'Management', mobile: true },
+  { to: '/admin/devices', label: 'Devices', icon: Smartphone, group: 'Management' },
   { to: '/admin/reports', label: 'Reports', icon: BarChart3, group: 'Insights', mobile: true },
   { to: '/admin/location-logs', label: 'Location Logs', icon: MapPinned, group: 'Insights' },
   { to: '/admin/audit-logs', label: 'Audit Log', icon: ScrollText, group: 'Insights' },
@@ -98,6 +100,7 @@ export default function App() {
               <Route path="location-logs" element={lazyPage(LocationLogsPage)} />
               <Route path="audit-logs" element={lazyPage(AuditLogsPage)} />
               <Route path="settings" element={lazyPage(SettingsPage)} />
+              <Route path="devices" element={lazyPage(DevicesPage)} />
             </Route>
 
             <Route path="*" element={<NotFound />} />

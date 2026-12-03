@@ -350,4 +350,65 @@ The database suite covers the geofence and distance, accuracy and freshness chec
 
 ---
 
+## 12. One Employee = One Registered Device
+
+Each employee can punch only from **one registered device**, verified with **WebAuthn passkeys** (fingerprint, Face ID, Windows Hello, Touch ID or the device PIN). The private key never leaves the device; the server stores only the credential ID and public key and verifies a fresh signature for every punch.
+
+### How it works
+1. **Registration:** after signing in, the employee taps **Register this device**. The server issues a single-use challenge (5 min). The browser creates a platform passkey with user verification required. The server verifies challenge, origin, RP ID and signature, then binds the credential to the employee.
+   - Self-registration is allowed **only for an employee's first device**.
+   - Any later device (new phone, cleared browser, revoked device) needs an admin **Approve new device** with a reason. This opens a single-use, 72-hour window.
+2. **Every punch:** the app asks for fingerprint/face/PIN. `/api/device/punch-verify` checks:
+   - the single-use challenge (3 min) and the punch action
+   - that the credential belongs to this employee and the binding is active
+   - the signature, user verification and a signature counter that never goes backwards (clone detection)
+
+   It then returns a **single-use token valid for 2 minutes**. `record_punch()` consumes that token inside the database. Geofence, accuracy, freshness, rate limit and attendance rules are unchanged.
+3. **Enforcement switch:** **Admin → Devices → Require registered device for punching**. It is **OFF** after installation, so employees can register first without anyone being locked out. When it is ON, punches without a valid token are rejected by the database, including direct API calls.
+
+### Database (`supabase/migrations/20261203000000_device_binding.sql`)
+| Object | Purpose |
+|---|---|
+| `employee_device_bindings` | `credential_id` (unique across all employees), `public_key`, `device_name`, `device_type`, `is_active`, `registered_at`, `last_verified_at`, `revoked_at`, status `active` / `blocked` / `revoked` / `replaced`. A partial unique index allows only **one active device per employee**; registrations are also serialised with an advisory lock. |
+| `device_registration_grants` | Admin-approved replacement windows (single use, 72 h) |
+| `webauthn_challenges` | Single-use challenges with expiry. Server-only, no API access. |
+| `device_punch_tokens` | SHA-256 hashes of single-use 2-minute punch tokens. Server-only. |
+| `office_settings.require_registered_device` | The enforcement switch |
+| `attendance_location_logs.device_binding_id` | Which device verified each punch |
+| `record_punch(…, p_device_token)` | The old 5-argument version is **dropped** so it cannot bypass the check |
+
+Admin functions (`admin_device_set_status`, `admin_device_approve_replacement`, `admin_device_cancel_grant`) require admin rights and a reason, and are written to the audit log. Blocking, revoking or replacing a device invalidates its outstanding tokens immediately.
+
+### API (Vercel functions, `@simplewebauthn/server` v14)
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/device/register-options` | Registration challenge (platform authenticator, UV required) |
+| `POST /api/device/register-verify` | Verifies the attestation and binds the credential |
+| `POST /api/device/punch-options` | Assertion challenge for the active credential and action |
+| `POST /api/device/punch-verify` | Verifies the assertion and returns the 2-minute punch token |
+
+### Deploy
+1. Run `supabase/migrations/20261203000000_device_binding.sql` in the Supabase SQL Editor. It is non-destructive and binds no one automatically.
+2. In Vercel, set `WEBAUTHN_RP_ID` (e.g. `pq-attendance.vercel.app`) and `WEBAUTHN_ORIGINS` (e.g. `https://pq-attendance.vercel.app`) for **Production**, then redeploy.
+3. Ask employees to open the app on their phone and tap **Register this device**. Watch progress on **Admin → Devices**.
+4. When everyone is registered, turn on **Require registered device for punching**.
+
+The app works with or without the migration: until it is installed, the device feature stays hidden and punching works exactly as before.
+
+### Rollback
+1. Fastest: turn the switch **OFF** on Admin → Devices. Punching then works without device verification.
+2. Full: run `supabase/rollback/20261203000000_device_binding_rollback.sql`. It restores the original `record_punch` and keeps the device history. Then redeploy the previous commit (`git revert` the device commit and push, or **Promote** an earlier deployment in Vercel).
+
+### Limitations (please read)
+- **Synced passkeys:** on iPhone (iCloud Keychain) and most Android phones (Google Password Manager), passkeys are synced to the employee's own Apple / Google account. The same passkey can then work on **that employee's other devices** signed into the same account. It can never be used by another employee's account. Admin → Devices shows each device as **Synced passkey** or **This device only**. True single-hardware binding needs device-bound authenticators (e.g. security keys or managed devices), which most phones do not offer to websites.
+- WebAuthn cannot prove *which physical phone* is used. Browser fingerprints, IP addresses, MAC addresses and cookies are **not** used as identity.
+- The device must have a screen lock (PIN, fingerprint or face). Without one, the app shows a clear message and never bypasses verification.
+- Supported: Android Chrome / Samsung Internet, iPhone/iPad Safari (iOS 16+), Windows Chrome/Edge (Windows Hello), macOS Safari/Chrome (Touch ID / password). Very old browsers show an "unsupported" message.
+- Passkeys are tied to the domain (`WEBAUTHN_RP_ID`). If you move to a new domain, employees must register again (approve replacements).
+
+### Recovery (lost / changed phone)
+**Admin → Devices → Approve new device** (reason required). The old device stops working at once, and the employee registers the new phone from their own login within 72 hours.
+
+---
+
 © M. Suresh Jewellery Pvt. Ltd. All times are in India Standard Time (Asia/Kolkata).

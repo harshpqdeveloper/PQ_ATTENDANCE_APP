@@ -947,3 +947,20 @@ $$;
 --   select id, 'Administrator', email from auth.users where email = 'admin@yourcompany.com'
 --   on conflict (user_id) do update set is_active = true;
 -- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- 9. GUARD FOR RE-RUNS AFTER THE DEVICE-BINDING MIGRATION
+-- -----------------------------------------------------------------------------
+-- If 20261203000000_device_binding.sql is installed, record_punch has a 6th
+-- parameter (p_device_token). Re-running this file recreates the old 5-argument
+-- version above; drop it again so it can never bypass device verification.
+do $$
+begin
+  if exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public' and p.proname = 'record_punch' and p.pronargs = 6
+  ) then
+    drop function if exists public.record_punch(text, double precision, double precision, double precision, timestamptz);
+  end if;
+end;
+$$;

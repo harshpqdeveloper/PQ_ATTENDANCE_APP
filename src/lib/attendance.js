@@ -164,4 +164,7 @@ export const RESULT_LABELS = {
   NOT_PUNCHED_IN: 'Not punched in yet',
   PUNCH_OUT_TOO_SOON: 'Too soon after punch in',
   TOO_MANY_ATTEMPTS: 'Too many attempts',
+  DEVICE_VERIFICATION_REQUIRED: 'Device not verified',
+  DEVICE_TOKEN_INVALID: 'Device check expired/reused',
+  DEVICE_NOT_ACTIVE: 'Device blocked/revoked',
 };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlarmClock, ArrowRight, CalendarCheck2, CalendarX2, CheckCircle2, Clock3, ExternalLink, Fingerprint, Hourglass,
@@ -11,6 +11,10 @@ import { useOffice } from '../../context/OfficeContext';
 import { useToast } from '../../context/ToastContext';
 import { useGeolocation } from '../../hooks/useGeolocation';
 import { useNow } from '../../hooks/useNow';
+import { useDeviceStatus } from '../../hooks/useDeviceStatus';
+import { DeviceStatusCard, RegisterDeviceModal } from '../../components/device/DeviceCards';
+import { deviceErrorMessage, fetchPunchOptions, PREPARED_MAX_AGE_MS, verifyPunch } from '../../lib/device';
+import { DEVICE_MESSAGES } from '../../../shared/device.js';
 import { Card, CardHeader } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
@@ -143,11 +147,11 @@ function PunchButton({ mode, loading, disabled, progress, onClick }) {
 }
 
 // ── Cards ─────────────────────────────────────────────────────────────────
-function HeroCard({ record, settings, loc, punching, onPunch, lastResult, todayInfo }) {
+function HeroCard({ record, settings, loc, punching, onPunch, lastResult, todayInfo, deviceGate, deviceVerified }) {
   const now = useNow(30000);
   const punchedIn = Boolean(record?.punch_in_at);
   const punchedOut = Boolean(record?.punch_out_at);
-  const gpsBlocked = loc.key === 'denied' || loc.key === 'unsupported';
+  const gpsBlocked = loc.key === 'denied' || loc.key === 'unsupported' || Boolean(deviceGate);
   const mode = !punchedIn ? 'in' : !punchedOut ? 'out' : 'done';
   const shiftMinutes = Math.max(60, toMinutes(settings?.work_end_time) - toMinutes(settings?.work_start_time));
   const worked = liveWorkMinutes(record, now) ?? 0;
@@ -156,6 +160,7 @@ function HeroCard({ record, settings, loc, punching, onPunch, lastResult, todayI
 
   let helper;
   if (mode === 'done') helper = <>Attendance for today is complete. Total working time: <b className="text-white">{formatDuration(record.work_minutes)}</b>.</>;
+  else if (deviceGate) helper = deviceGate;
   else if (gpsBlocked) helper = 'Turn on location access to punch.';
   else if (loc.key === 'ready') helper = <>You’re inside the office zone · <b className="text-white">{formatDistance(loc.distance)}</b> from office</>;
   else if (loc.key === 'outside') helper = <>You’re <b className="text-white">{formatDistance(loc.distance)}</b> away. Move within {settings?.radius_m} m of the office.</>;
@@ -178,6 +183,11 @@ function HeroCard({ record, settings, loc, punching, onPunch, lastResult, todayI
       </div>
 
       <p className="relative mx-auto max-w-sm text-center text-[13px] leading-relaxed text-navy-200">{helper}</p>
+      {deviceVerified && mode !== 'done' && (
+        <p className="relative mt-2 flex items-center justify-center gap-1.5 text-[11px] font-medium text-brand-300">
+          <Fingerprint className="size-3.5" /> Registered device · fingerprint, face or PIN confirmation required
+        </p>
+      )}
 
       {todayInfo && (
         <div className="relative mt-4 flex items-start gap-2.5 rounded-2xl bg-white/[0.07] px-4 py-3 text-[13px] text-navy-100 ring-1 ring-white/10">
@@ -377,21 +387,92 @@ export default function EmployeeDashboard() {
 
   const todayRecord = records.find((r) => r.attendance_date === today) ?? null;
 
+  // ── Registered-device verification ───────────────────────────────────
+  const device = useDeviceStatus();
+  const [registerOpen, setRegisterOpen] = useState(false);
+  const preparedRef = useRef(null);
+  const nextAction = !todayRecord?.punch_in_at ? 'in' : !todayRecord?.punch_out_at ? 'out' : null;
+  const deviceActive = Boolean(device.active);
+
+  // Fetch the device challenge in advance so a tap opens Face ID / fingerprint
+  // straight away (iPhone Safari only allows it directly from a tap).
+  useEffect(() => {
+    preparedRef.current = null;
+    if (!deviceActive || !nextAction) return undefined;
+    let alive = true;
+    const prepare = () => {
+      if (document.visibilityState !== 'visible') return;
+      fetchPunchOptions(nextAction)
+        .then((p) => { if (alive) preparedRef.current = p; })
+        .catch(() => { /* fetched again on tap */ });
+    };
+    prepare();
+    const id = setInterval(prepare, 100000);
+    document.addEventListener('visibilitychange', prepare);
+    return () => {
+      alive = false;
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', prepare);
+    };
+  }, [deviceActive, nextAction]);
+
+  const deviceGate = device.enforced && !device.active
+    ? device.blocked
+      ? 'Your registered device is blocked. Contact your administrator.'
+      : device.canRegister
+        ? 'Register this device to punch in and out.'
+        : 'Your device access was revoked. Ask your administrator to approve a replacement.'
+    : null;
+
   const doPunch = async (action) => {
     setConfirmOut(false);
     setPunching(action);
     setLastResult(null);
+
+    // 1) Device: fingerprint / face / PIN on the registered device → single-use token
+    let deviceToken = null;
+    if (device.available && (device.active || device.enforced)) {
+      if (!device.active) {
+        const message = device.blocked ? DEVICE_MESSAGES.DEVICE_NOT_ACTIVE : device.canRegister ? DEVICE_MESSAGES.DEVICE_NOT_REGISTERED : DEVICE_MESSAGES.APPROVAL_REQUIRED;
+        setLastResult({ ok: false, message });
+        toast.error(message, { title: 'Device verification required' });
+        if (device.canRegister) setRegisterOpen(true);
+        setPunching(null);
+        return;
+      }
+      try {
+        let prepared = preparedRef.current;
+        preparedRef.current = null;
+        if (!prepared || prepared.action !== action || Date.now() - prepared.fetchedAt > PREPARED_MAX_AGE_MS) {
+          prepared = await fetchPunchOptions(action);
+        }
+        deviceToken = await verifyPunch(prepared);
+      } catch (err) {
+        const message = deviceErrorMessage(err);
+        setLastResult({ ok: false, message });
+        toast.error(message, { title: 'Device not verified' });
+        fetchPunchOptions(action).then((p) => { preparedRef.current = p; }).catch(() => {});
+        setPunching(null);
+        if (err?.status === 403 || err?.status === 409) device.reload();
+        return;
+      }
+    }
+
+    // 2) Location + server-side rules (unchanged)
     try {
       const target = Math.max(10, Math.min(25, (settings?.max_accuracy_m ?? 50) / 2));
       const pos = await geo.acquire({ targetAccuracy: target, maxWaitMs: 12000 });
-      const { data, error: err } = await supabase.rpc('record_punch', {
+      const args = {
         p_action: action,
         p_latitude: pos.coords.latitude,
         p_longitude: pos.coords.longitude,
         p_accuracy: pos.coords.accuracy,
         // Device reading time, corrected to the server clock (handles wrong phone clocks).
         p_captured_at: new Date(pos.timestamp + offsetMs).toISOString(),
-      });
+      };
+      // Only send the token parameter once the device migration is installed.
+      if (device.available) args.p_device_token = deviceToken;
+      const { data, error: err } = await supabase.rpc('record_punch', args);
       if (err) throw err;
       setLastResult(data);
       if (data?.ok) {
@@ -406,6 +487,7 @@ export default function EmployeeDashboard() {
       } else {
         toast.error(data?.message || 'Attendance could not be recorded.', { title: 'Punch rejected' });
         if (['ALREADY_PUNCHED_IN', 'ALREADY_PUNCHED_OUT', 'NOT_PUNCHED_IN'].includes(data?.code)) load().catch(() => {});
+        if (String(data?.code).startsWith('DEVICE_')) device.reload();
       }
     } catch (err) {
       const message = errorMessage(err);
@@ -477,11 +559,15 @@ export default function EmployeeDashboard() {
             onPunch={onPunch}
             lastResult={lastResult}
             todayInfo={todayInfo}
+            deviceGate={deviceGate}
+            deviceVerified={deviceActive}
           />
         </div>
         <div className="space-y-5 sm:space-y-6 lg:col-span-5">
+          {!deviceActive && <DeviceStatusCard device={device} onRegister={() => setRegisterOpen(true)} />}
           <LocationCard geo={geo} settings={settings} loc={loc} />
           <ShiftCard record={todayRecord} settings={settings} />
+          {deviceActive && <DeviceStatusCard device={device} onRegister={() => setRegisterOpen(true)} />}
         </div>
       </div>
 
@@ -523,6 +609,16 @@ export default function EmployeeDashboard() {
       <p className="flex items-center justify-center gap-1.5 pb-2 text-center text-[11px] text-slate-400">
         <ShieldCheck className="size-3.5" /> Location, accuracy and time are verified on the server. Every attempt is logged.
       </p>
+
+      <RegisterDeviceModal
+        open={registerOpen}
+        replacement={Boolean(device.pendingGrant)}
+        onClose={() => setRegisterOpen(false)}
+        onRegistered={() => {
+          setRegisterOpen(false);
+          device.reload();
+        }}
+      />
 
       <Modal
         open={confirmOut}

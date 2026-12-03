@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Briefcase, Building2, CalendarDays, Clock3, IdCard, KeyRound, LogOut, Mail, MapPin, Phone, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -9,6 +10,8 @@ import { Badge } from '../../components/ui/Badge';
 import { Alert } from '../../components/ui/Feedback';
 import { Avatar } from '../../components/ui/Layout';
 import { WEEKDAY_NAMES } from '../../lib/config';
+import { useDeviceStatus } from '../../hooks/useDeviceStatus';
+import { DeviceStatusCard, RegisterDeviceModal } from '../../components/device/DeviceCards';
 import { formatClockTime, formatDateKey } from '../../lib/time';
 
 function Row({ icon: Icon, label, value }) {
@@ -28,6 +31,8 @@ export default function EmployeeProfile() {
   const { settings } = useOffice();
   const toast = useToast();
   const navigate = useNavigate();
+  const device = useDeviceStatus();
+  const [registerOpen, setRegisterOpen] = useState(false);
 
   const handleSignOut = async () => {
     await signOut();
@@ -67,6 +72,8 @@ export default function EmployeeProfile() {
         </ul>
       </Card>
 
+      <DeviceStatusCard device={device} onRegister={() => setRegisterOpen(true)} />
+
       {settings && (
         <Card>
           <CardHeader title="Office & working hours" icon={Clock3} tone="violet" />
@@ -88,6 +95,16 @@ export default function EmployeeProfile() {
       <Button variant="secondary" size="lg" icon={LogOut} className="w-full text-rose-600" onClick={handleSignOut}>
         Sign out
       </Button>
+
+      <RegisterDeviceModal
+        open={registerOpen}
+        replacement={Boolean(device.pendingGrant)}
+        onClose={() => setRegisterOpen(false)}
+        onRegistered={() => {
+          setRegisterOpen(false);
+          device.reload();
+        }}
+      />
     </div>
   );
 }
