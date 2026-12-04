@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import {
-  BarChart3, CalendarDays, ClipboardList, Home, LayoutDashboard, MapPinned, ScrollText, Settings, Smartphone, UserRound, Users,
+  BarChart3, CalendarDays, ClipboardList, Home, LayoutDashboard, MapPinned, Radar, ScrollText, Settings, Smartphone, UserRound, Users,
 } from 'lucide-react';
 import { AuthProvider } from './context/AuthContext';
 import { OfficeProvider, useOffice } from './context/OfficeContext';
@@ -23,6 +23,7 @@ const EmployeeDetailPage = lazy(() => import('./pages/admin/EmployeeDetailPage')
 const AttendancePage = lazy(() => import('./pages/admin/AttendancePage'));
 const ReportsPage = lazy(() => import('./pages/admin/ReportsPage'));
 const LocationLogsPage = lazy(() => import('./pages/admin/LocationLogsPage'));
+const GpsDiagnosticsPage = lazy(() => import('./pages/admin/GpsDiagnosticsPage')); // temporary
 const AuditLogsPage = lazy(() => import('./pages/admin/AuditLogsPage'));
 const SettingsPage = lazy(() => import('./pages/admin/SettingsPage'));
 const DevicesPage = lazy(() => import('./pages/admin/DevicesPage'));
@@ -40,6 +41,7 @@ const ADMIN_NAV = [
   { to: '/admin/devices', label: 'Devices', icon: Smartphone, group: 'Management' },
   { to: '/admin/reports', label: 'Reports', icon: BarChart3, group: 'Insights', mobile: true },
   { to: '/admin/location-logs', label: 'Location Logs', icon: MapPinned, group: 'Insights' },
+  { to: '/admin/gps-diagnostics', label: 'GPS Diagnostics', icon: Radar, group: 'Insights' }, // temporary
   { to: '/admin/audit-logs', label: 'Audit Log', icon: ScrollText, group: 'Insights' },
   { to: '/admin/settings', label: 'Settings', icon: Settings, group: 'System' },
 ];
@@ -98,6 +100,7 @@ export default function App() {
               <Route path="attendance" element={lazyPage(AttendancePage)} />
               <Route path="reports" element={lazyPage(ReportsPage)} />
               <Route path="location-logs" element={lazyPage(LocationLogsPage)} />
+              <Route path="gps-diagnostics" element={lazyPage(GpsDiagnosticsPage)} />
               <Route path="audit-logs" element={lazyPage(AuditLogsPage)} />
               <Route path="settings" element={lazyPage(SettingsPage)} />
               <Route path="devices" element={lazyPage(DevicesPage)} />

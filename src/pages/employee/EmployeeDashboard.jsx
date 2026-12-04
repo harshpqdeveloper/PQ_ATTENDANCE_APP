@@ -22,9 +22,12 @@ import { Modal } from '../../components/ui/Modal';
 import { Alert, ErrorState, PageLoader } from '../../components/ui/Feedback';
 import { Avatar, StatCard } from '../../components/ui/Layout';
 import { GeofenceRadar } from '../../components/attendance/GeofenceRadar';
+import { LocationHelp } from '../../components/attendance/LocationHelp';
 import { DayRow } from '../../components/attendance/StatusBadges';
 import { buildMonthDays, dayStatus, holidayMapOf, joinDateKey, liveWorkMinutes, summarizeDays } from '../../lib/attendance';
-import { distanceMeters, formatDistance, mapsUrl } from '../../lib/geo';
+import { accuracyBand, distanceMeters, formatDistance, isApproximate, mapsUrl } from '../../lib/geo';
+import { buildGpsDiagnostics, logGpsDiagnostics } from '../../lib/gpsDiagnostics';
+import { detectPlatform } from '../../lib/locationHelp';
 import { errorMessage } from '../../lib/errors';
 import {
   addDays, formatClockTime, formatDuration, formatLongDate, formatTime, greetingFor, monthLabel, monthRange,
@@ -85,13 +88,48 @@ function useLocationState(geo, settings) {
     const accuracy = pos.coords.accuracy;
     const inside = distance <= settings.radius_m;
     const accurate = accuracy <= settings.max_accuracy_m;
-    return { key: inside ? (accurate ? 'ready' : 'low-accuracy') : 'outside', distance, accuracy, inside, accurate };
+    const approximate = isApproximate(accuracy);
+    // Age of the fix when the phone delivered it: approximate / sleeping GPS returns minutes-old positions.
+    const stale = (pos.receivedAt ?? pos.timestamp) - pos.timestamp > STALE_READING_MS;
+    let key;
+    if (approximate) key = 'approximate'; // ±1 km or worse: the distance means nothing
+    else if (!accurate) key = distance - accuracy > settings.radius_m ? 'outside' : 'low-accuracy';
+    else if (stale) key = 'stale';
+    else key = inside ? 'ready' : 'outside';
+    return { key, distance, accuracy, inside, accurate, approximate, stale, band: accuracyBand(accuracy) };
   }, [geo.support, geo.permission, geo.position, geo.error, geo.watching, settings]);
+}
+
+const STALE_READING_MS = 60000;
+
+/** Which "how to fix" card applies to the current location state. */
+function helpIssueFor(loc, geo) {
+  if (loc.key === 'approximate') return 'approximate';
+  if (loc.key === 'stale') return 'cached';
+  if (loc.key === 'low-accuracy') return 'weak';
+  if (loc.key === 'denied') return 'denied';
+  if (loc.key === 'error' && geo.error?.code === 'POSITION_UNAVAILABLE') return 'off';
+  return null;
+}
+
+/** Clearer reason for a rejected punch when we know what the phone actually sent. */
+function punchFailureMessage(data, verified) {
+  const code = data?.code;
+  const acc = verified?.chosen?.accuracy;
+  if (verified?.approximate && ['LOW_ACCURACY', 'OUTSIDE_RADIUS', 'STALE_LOCATION'].includes(code)) {
+    return `Your phone shared only an approximate location (±${Math.round(acc)} m), so your attendance cannot be verified. Turn on precise location for ${detectPlatform().browserName} — see “How to fix” under Live location — then try again.`;
+  }
+  if (verified?.cached && code === 'STALE_LOCATION') {
+    return 'Your phone returned an old location instead of a fresh one. Turn on precise location, wait a few seconds and try again.';
+  }
+  return data?.message || 'Attendance could not be recorded.';
 }
 
 const LOCATION_UI = {
   ready: { tone: 'green', label: 'Inside office zone' },
   'low-accuracy': { tone: 'amber', label: 'Weak GPS signal' },
+  approximate: { tone: 'red', label: 'Approximate location' },
+  stale: { tone: 'amber', label: 'Old location reading' },
   outside: { tone: 'red', label: 'Outside office zone' },
   locating: { tone: 'blue', label: 'Locating…' },
   idle: { tone: 'slate', label: 'Location off' },
@@ -165,6 +203,8 @@ function HeroCard({ record, settings, loc, punching, onPunch, lastResult, todayI
   else if (loc.key === 'ready') helper = <>You’re inside the office zone · <b className="text-white">{formatDistance(loc.distance)}</b> from office</>;
   else if (loc.key === 'outside') helper = <>You’re <b className="text-white">{formatDistance(loc.distance)}</b> away. Move within {settings?.radius_m} m of the office.</>;
   else if (loc.key === 'low-accuracy') helper = <>Weak GPS signal (±{Math.round(loc.accuracy)} m). Move near a window or step outside.</>;
+  else if (loc.key === 'approximate') helper = <>Your phone is sharing only an <b className="text-white">approximate location</b> (±{Math.round(loc.accuracy)} m). Turn on precise location — see steps below.</>;
+  else if (loc.key === 'stale') helper = 'Your phone returned an old location. Tap Refresh to get a fresh one.';
   else if (loc.key === 'locating') helper = 'Getting your location…';
   else helper = 'Allow location access to punch.';
 
@@ -224,10 +264,13 @@ function HeroCard({ record, settings, loc, punching, onPunch, lastResult, todayI
   );
 }
 
+const BAND_TEXT = { green: 'text-emerald-600', amber: 'text-amber-600', red: 'text-rose-600', slate: 'text-slate-500' };
+
 function LocationCard({ geo, settings, loc }) {
   const ui = LOCATION_UI[loc.key];
   const pos = geo.position;
   const blocked = loc.key === 'denied' || loc.key === 'unsupported' || loc.key === 'error';
+  const helpIssue = helpIssueFor(loc, geo);
 
   return (
     <Card>
@@ -243,11 +286,16 @@ function LocationCard({ geo, settings, loc }) {
           {loc.distance != null ? (
             <>
               <p className="text-[10.5px] font-bold tracking-[0.08em] text-slate-400 uppercase">Distance from office</p>
-              <p className={`mt-0.5 font-display text-[30px] leading-none font-extrabold tabular-nums ${loc.inside ? 'text-emerald-600' : 'text-rose-600'}`}>
-                {formatDistance(loc.distance)}
-              </p>
+              {loc.approximate ? (
+                // A ±2 km reading cannot say whether someone is inside a 300 m zone: don't show a fake distance.
+                <p className="mt-1 font-display text-[22px] leading-tight font-extrabold text-rose-600">Can’t measure</p>
+              ) : (
+                <p className={`mt-0.5 font-display text-[30px] leading-none font-extrabold tabular-nums ${loc.inside ? 'text-emerald-600' : 'text-rose-600'}`}>
+                  {formatDistance(loc.distance)}
+                </p>
+              )}
               <p className="mt-2 text-xs text-slate-500">
-                <span className={loc.accurate ? 'font-semibold text-slate-700' : 'font-semibold text-amber-600'}>±{Math.round(loc.accuracy)} m</span> accuracy
+                <span className={`font-semibold ${BAND_TEXT[loc.band.tone] ?? 'text-slate-700'}`}>±{Math.round(loc.accuracy)} m · {loc.band.label}</span> accuracy
                 <span className="mx-1.5 text-slate-300">•</span>
                 <ReadingAge timestamp={pos?.timestamp} />
               </p>
@@ -277,17 +325,17 @@ function LocationCard({ geo, settings, loc }) {
           )}
         </div>
       </div>
+      {!blocked && helpIssue && (
+        <div className="border-t border-slate-100 p-4 sm:p-5">
+          <LocationHelp issue={helpIssue} />
+        </div>
+      )}
       {blocked && (
         <div className="space-y-3 border-t border-slate-100 p-4 sm:p-5">
           <Alert tone="error" icon={ShieldAlert}>
             {geo.error?.message || 'Location permission is blocked. Allow location for this site in your browser settings, then reload.'}
           </Alert>
-          {loc.key === 'denied' && (
-            <ul className="space-y-1.5 text-xs text-slate-500">
-              <li><b className="text-slate-700">Android (Chrome):</b> tap the icon left of the address bar → Permissions → Location → Allow.</li>
-              <li><b className="text-slate-700">iPhone (Safari):</b> Settings → Privacy → Location Services → Safari Websites → While Using.</li>
-            </ul>
-          )}
+          {helpIssue && <LocationHelp issue={helpIssue} />}
           {loc.key !== 'unsupported' && (
             <Button variant="secondary" size="sm" icon={RefreshCw} onClick={() => window.location.reload()}>Reload page</Button>
           )}
@@ -458,10 +506,16 @@ export default function EmployeeDashboard() {
       }
     }
 
-    // 2) Location + server-side rules (unchanged)
+    // 2) Location: several fresh high-accuracy readings, best one submitted.
+    //    The server (record_punch) still re-checks accuracy, age and distance.
+    let verified = null;
+    let clientError = null;
+    let resultCode = null;
     try {
-      const target = Math.max(10, Math.min(25, (settings?.max_accuracy_m ?? 50) / 2));
-      const pos = await geo.acquire({ targetAccuracy: target, maxWaitMs: 12000 });
+      const maxAccuracy = settings?.max_accuracy_m ?? 50;
+      const target = Math.max(10, Math.min(25, maxAccuracy / 2));
+      verified = await geo.acquire({ targetAccuracy: target, maxAccuracy, maxWaitMs: 15000 });
+      const pos = verified.position;
       const args = {
         p_action: action,
         p_latitude: pos.coords.latitude,
@@ -474,7 +528,8 @@ export default function EmployeeDashboard() {
       if (device.available) args.p_device_token = deviceToken;
       const { data, error: err } = await supabase.rpc('record_punch', args);
       if (err) throw err;
-      setLastResult(data);
+      resultCode = data?.code ?? null;
+      setLastResult(data?.ok ? data : { ...data, message: punchFailureMessage(data, verified) });
       if (data?.ok) {
         const row = data.attendance;
         setRecords((list) => [row, ...list.filter((r) => r.id !== row.id && r.attendance_date !== row.attendance_date)]);
@@ -485,16 +540,25 @@ export default function EmployeeDashboard() {
           { title: data.message },
         );
       } else {
-        toast.error(data?.message || 'Attendance could not be recorded.', { title: 'Punch rejected' });
+        toast.error(punchFailureMessage(data, verified), { title: 'Punch rejected' });
         if (['ALREADY_PUNCHED_IN', 'ALREADY_PUNCHED_OUT', 'NOT_PUNCHED_IN'].includes(data?.code)) load().catch(() => {});
         if (String(data?.code).startsWith('DEVICE_')) device.reload();
       }
     } catch (err) {
+      clientError = err;
+      resultCode = `CLIENT_${String(err?.code ?? 'ERROR').toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`.slice(0, 40);
       const message = errorMessage(err);
       setLastResult({ ok: false, message });
       toast.error(message, { title: 'Could not punch' });
     } finally {
       setPunching(null);
+      // Temporary admin GPS diagnostics (never affects the punch result).
+      try {
+        const permission = verified ? 'granted' : clientError?.code === 'PERMISSION_DENIED' ? 'denied' : geo.permission;
+        logGpsDiagnostics(buildGpsDiagnostics({ action, verified, error: clientError, settings, permission, resultCode, offsetMs }));
+      } catch {
+        /* diagnostics must never affect punching */
+      }
     }
   };
 

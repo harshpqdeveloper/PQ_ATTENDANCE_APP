@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { acquirePosition, geoErrorFromPosition, geolocationSupport } from '../lib/geo';
+import { acquireVerifiedPosition, geoErrorFromPosition, geolocationSupport, positionFromSnapshot, snapshotPosition } from '../lib/geo';
 
 /**
  * Live location tracking for the employee dashboard.
  * - Reports permission state (granted / prompt / denied / unknown)
- * - Watches position while `enabled`
- * - `acquire()` collects a fresh, high-accuracy reading for a punch
+ * - Watches position (high accuracy, never a cached fix) while the page is visible
+ * - `acquire()` collects several fresh, high-accuracy readings for a punch and
+ *   returns the most reliable one with its diagnostics (see acquireVerifiedPosition)
  */
 export function useGeolocation() {
   const [support] = useState(() => geolocationSupport());
@@ -53,7 +54,8 @@ export function useGeolocation() {
     setWatching(true);
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
-        setPosition(pos);
+        // Plain copy + arrival time, so an already-old (cached) fix can be recognised.
+        setPosition(positionFromSnapshot(snapshotPosition(pos, 'watch')));
         setError(null);
         setPermission('granted');
       },
@@ -65,7 +67,7 @@ export function useGeolocation() {
           stop();
         }
       },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 },
     );
   }, [support, stop]);
 
@@ -89,13 +91,14 @@ export function useGeolocation() {
   const positionRef = useRef(null);
   positionRef.current = position;
 
+  /** Resolves `{ position, readings, chosen, approximate, cached, unstable, ... }`. */
   const acquire = useCallback(async (opts) => {
     try {
-      const pos = await acquirePosition({ seed: positionRef.current, ...opts });
-      setPosition(pos);
+      const verified = await acquireVerifiedPosition({ seed: positionRef.current, ...opts });
+      setPosition(verified.position);
       setError(null);
       setPermission('granted');
-      return pos;
+      return verified;
     } catch (err) {
       setError(err);
       if (err.code === 'PERMISSION_DENIED') setPermission('denied');

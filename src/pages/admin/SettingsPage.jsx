@@ -173,6 +173,14 @@ export default function SettingsPage() {
         );
         return;
       }
+      // Nor with an old position the phone had cached (no fresh GPS fix arrived).
+      if (pos.verification?.cached) {
+        toast.error(
+          'Your phone returned an old (cached) location instead of a fresh GPS fix, so the office coordinates were NOT changed. Turn on precise location, wait a few seconds and try again.',
+          { title: 'Location not fresh', duration: 10000 },
+        );
+        return;
+      }
       setForm((f) => ({ ...f, latitude: pos.coords.latitude.toFixed(7), longitude: pos.coords.longitude.toFixed(7) }));
       toast.success(`Coordinates captured (±${acc} m). Review them and click Save settings.`);
     } catch (err) {
