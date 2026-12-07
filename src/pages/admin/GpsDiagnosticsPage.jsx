@@ -2,7 +2,7 @@
 // every punch attempt. Remove together with the gps_diagnostics migration
 // once the GPS issue is resolved (rollback script in supabase/rollback/).
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ExternalLink, Radar, Satellite, TriangleAlert } from 'lucide-react';
+import { ChevronDown, ExternalLink, Radar, Satellite, ShieldAlert, TriangleAlert } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useOffice } from '../../context/OfficeContext';
 import { matchesEmployee } from '../../hooks/useEmployees';
@@ -25,7 +25,28 @@ const GEOFENCE = {
   NO_SETTINGS: { label: 'No office set', tone: 'slate' },
 };
 
-const isProblem = (d) => d.geofence_check !== 'INSIDE' || d.approximate || d.cached || d.unstable;
+// Heuristic spoofing indicators (never proof on their own).
+const FLAG_LABELS = {
+  unrealistic_accuracy: 'Accuracy under 1 m',
+  exact_office_coordinates: 'Exactly the office coordinates',
+  future_timestamp: 'Reading time in the future',
+  identical_readings: 'Identical repeated readings',
+  impossible_jump: 'Impossible jump between readings',
+  low_precision_coordinates: 'Rounded (non-GPS) coordinates',
+};
+
+const isProblem = (d) => d.geofence_check !== 'INSIDE' || d.approximate || d.cached || d.unstable || (d.flags ?? []).length > 0;
+
+function FlagBadges({ flags }) {
+  if (!(flags ?? []).length) return null;
+  return (
+    <div className="flex flex-wrap gap-1">
+      {flags.map((f) => (
+        <Badge key={f} tone="amber"><ShieldAlert className="size-3" />{FLAG_LABELS[f] ?? f.replace(/_/g, ' ')}</Badge>
+      ))}
+    </div>
+  );
+}
 
 const resultLabel = (code) => {
   if (!code) return '—';
@@ -98,6 +119,7 @@ function Details({ d }) {
     ['Punch result', resultLabel(d.result_code)],
     ['Zone used', d.radius_m != null ? `${d.radius_m} m radius · max accuracy ±${d.max_accuracy_m} m` : '—'],
     ['IP address', <span key="ip" className="font-mono">{d.ip_address || '—'}</span>],
+    ['Suspicious signs', (d.flags ?? []).length ? <FlagBadges key="fl" flags={d.flags} /> : 'None detected'],
   ];
   return (
     <div className="space-y-4">
@@ -262,6 +284,7 @@ export default function GpsDiagnosticsPage() {
                             <td>
                               <Badge tone={geo.tone} dot>{geo.label}</Badge>
                               <p className="mt-1 text-xs text-slate-500 tabular-nums">{d.distance_m != null ? `${formatDistance(d.distance_m)} from office` : 'No distance'}</p>
+                              {(d.flags ?? []).length > 0 && <div className="mt-1"><FlagBadges flags={d.flags} /></div>}
                             </td>
                             <td className="text-xs">
                               <AccuracyText value={d.accuracy_m} />
@@ -317,7 +340,7 @@ export default function GpsDiagnosticsPage() {
         </Card>
       )}
       <p className="mt-3 text-xs leading-relaxed text-slate-400">
-        Temporary troubleshooting view. Entries are kept for 30 days. Punches are still accepted or rejected only by the server rules (office location, radius and accuracy limit in Settings).
+        Temporary troubleshooting view. Entries are kept for 30 days. Suspicious signs are heuristics — a browser cannot detect every fake-GPS method, so review them before taking action. Punches are still accepted or rejected only by the server rules (office location, radius and accuracy limit in Settings).
       </p>
     </div>
   );

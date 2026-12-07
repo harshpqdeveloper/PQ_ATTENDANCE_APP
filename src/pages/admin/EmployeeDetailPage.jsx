@@ -16,10 +16,10 @@ import { Alert, EmptyState, ErrorState, InlineLoader, PageLoader } from '../../c
 import { Avatar, SegmentedControl, StatCard, TableWrap } from '../../components/ui/Layout';
 import { MonthPicker } from '../../components/attendance/MonthPicker';
 import { DayRow, DayStatusBadges, SourceTag } from '../../components/attendance/StatusBadges';
+import { PunchLocations } from '../../components/attendance/PunchLocation';
 import { CredentialsModal, EmployeeFormModal, EmployeeStatusModal, ResetPasswordModal } from '../../components/admin/EmployeeModals';
 import { AttendanceEditModal } from '../../components/admin/AttendanceModals';
 import { buildDaysForKeys, joinDateKey, summarizeDays } from '../../lib/attendance';
-import { formatDistance } from '../../lib/geo';
 import { errorMessage } from '../../lib/errors';
 import {
   addDays, dateKeysBetween, formatDateKey, formatDuration, formatMinutesOfDay, formatTime, monthLabel, monthRange, weekdayShort,
@@ -292,7 +292,7 @@ export default function EmployeeDetailPage() {
                         <th>Punch Out</th>
                         <th>Working hours</th>
                         <th>Status</th>
-                        <th>GPS (in)</th>
+                        <th>GPS location (in / out)</th>
                         <th>Remarks</th>
                         <th className="text-right">Fix</th>
                       </tr>
@@ -308,7 +308,7 @@ export default function EmployeeDetailPage() {
                           <td className="font-medium tabular-nums">{formatTime(d.record?.punch_out_at)}<SourceTag source={d.record?.punch_out_source} /></td>
                           <td className="font-semibold text-navy-950 tabular-nums">{d.record?.work_minutes != null ? formatDuration(d.record.work_minutes) : '—'}</td>
                           <td><DayStatusBadges day={d} /></td>
-                          <td className="text-xs text-slate-500 tabular-nums">{d.record ? formatDistance(d.record.punch_in_distance_m) : '—'}</td>
+                          <td><PunchLocations record={d.record} /></td>
                           <td className="max-w-[220px] truncate text-xs text-slate-500" title={d.record?.remarks || d.record?.correction_reason || ''}>
                             {d.record?.remarks || d.record?.correction_reason || ''}
                           </td>

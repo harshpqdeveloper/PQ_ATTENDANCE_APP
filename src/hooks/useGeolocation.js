@@ -1,20 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { acquireVerifiedPosition, geoErrorFromPosition, geolocationSupport, positionFromSnapshot, snapshotPosition } from '../lib/geo';
+import {
+  acquireVerifiedPosition, GEO_REQUEST, geoErrorFromPosition, geolocationSupport, positionFromSnapshot, snapshotPosition,
+} from '../lib/geo';
+
+/** After this long without a precise fix, "improving accuracy" becomes "weak signal". */
+const WARM_UP_MS = 20000;
 
 /**
  * Live location tracking for the employee dashboard.
- * - Reports permission state (granted / prompt / denied / unknown)
- * - Watches position (high accuracy, never a cached fix) while the page is visible
- * - `acquire()` collects several fresh, high-accuracy readings for a punch and
- *   returns the most reliable one with its diagnostics (see acquireVerifiedPosition)
+ * - Reports permission state (granted / prompt / denied / unknown).
+ * - `autoStart`: starts tracking once when enabled, whatever the permission
+ *   state, so the browser asks for permission right away instead of the page
+ *   silently waiting (iPhone "Ask" setting, first visit, no Permissions API).
+ * - Tracking uses GEO_REQUEST (high accuracy, never a cached fix), pauses while
+ *   the page is hidden and resumes when it is visible again.
+ * - `stop()` ends tracking (e.g. after a punch); `start()` begins again.
+ * - Errors stay distinct: PERMISSION_DENIED, POSITION_UNAVAILABLE, TIMEOUT,
+ *   UNSUPPORTED / INSECURE. A timeout or unavailable error keeps the watch
+ *   running, so tracking recovers by itself when the signal comes back.
+ * - `acquire()` collects several fresh readings for a punch (never the live
+ *   reading) and returns the most reliable one with diagnostics.
  */
-export function useGeolocation() {
+export function useGeolocation({ autoStart = true } = {}) {
   const [support] = useState(() => geolocationSupport());
   const [permission, setPermission] = useState('unknown');
   const [position, setPosition] = useState(null);
   const [error, setError] = useState(support);
   const [watching, setWatching] = useState(false);
+  const [warmingUp, setWarmingUp] = useState(false);
   const watchIdRef = useRef(null);
+  const wantedRef = useRef(false); // tracking requested (survives hide/show)
+  const warmTimerRef = useRef(null);
+  const autoStartedRef = useRef(false);
 
   // Permission state (not available in every browser)
   useEffect(() => {
@@ -36,22 +53,33 @@ export function useGeolocation() {
     };
   }, [support]);
 
-  const stop = useCallback(() => {
+  const clearWatch = useCallback(() => {
     if (watchIdRef.current !== null) {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
+    clearTimeout(warmTimerRef.current);
     setWatching(false);
+    setWarmingUp(false);
   }, []);
+
+  const stop = useCallback(() => {
+    wantedRef.current = false;
+    clearWatch();
+  }, [clearWatch]);
 
   const start = useCallback(() => {
     if (support) {
       setError(support);
       return;
     }
+    wantedRef.current = true;
     if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
     setError(null);
     setWatching(true);
+    setWarmingUp(true);
+    clearTimeout(warmTimerRef.current);
+    warmTimerRef.current = setTimeout(() => setWarmingUp(false), WARM_UP_MS);
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         // Plain copy + arrival time, so an already-old (cached) fix can be recognised.
@@ -60,41 +88,45 @@ export function useGeolocation() {
         setPermission('granted');
       },
       (err) => {
-        const e = geoErrorFromPosition(err);
-        setError(e);
+        setError(geoErrorFromPosition(err));
         if (err.code === 1) {
           setPermission('denied');
           stop();
         }
       },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 },
+      GEO_REQUEST,
     );
   }, [support, stop]);
 
-  // Auto-start when permission is already granted; pause while the tab is hidden.
+  // Start once when enabled; stop when disabled (e.g. attendance complete for the day).
   useEffect(() => {
-    if (permission === 'granted' && watchIdRef.current === null) start();
-  }, [permission, start]);
+    if (autoStart && !autoStartedRef.current && !support) {
+      autoStartedRef.current = true;
+      start();
+    } else if (!autoStart && wantedRef.current) {
+      stop();
+    }
+  }, [autoStart, support, start, stop]);
 
+  // Pause while the page is hidden; resume if tracking was requested.
   useEffect(() => {
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') stop();
-      else if (permission === 'granted') start();
+      if (document.visibilityState === 'hidden') {
+        if (watchIdRef.current !== null) clearWatch();
+      } else if (wantedRef.current && watchIdRef.current === null) {
+        start();
+      }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [permission, start, stop]);
+  }, [start, clearWatch]);
 
-  useEffect(() => stop, [stop]);
+  useEffect(() => clearWatch, [clearWatch]);
 
-  // Latest live reading, used as a seed so a punch does not wait for a new fix.
-  const positionRef = useRef(null);
-  positionRef.current = position;
-
-  /** Resolves `{ position, readings, chosen, approximate, cached, unstable, ... }`. */
+  /** Resolves `{ position, readings, chosen, approximate, cached, unstable, flags, ... }`. */
   const acquire = useCallback(async (opts) => {
     try {
-      const verified = await acquireVerifiedPosition({ seed: positionRef.current, ...opts });
+      const verified = await acquireVerifiedPosition(opts);
       setPosition(verified.position);
       setError(null);
       setPermission('granted');
@@ -106,5 +138,5 @@ export function useGeolocation() {
     }
   }, []);
 
-  return { support, permission, position, error, watching, start, stop, acquire };
+  return { support, permission, position, error, watching, warmingUp, start, stop, acquire };
 }

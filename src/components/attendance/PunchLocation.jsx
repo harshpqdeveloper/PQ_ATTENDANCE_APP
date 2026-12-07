@@ -1,0 +1,71 @@
+import { ExternalLink, MapPinCheck, PenLine } from 'lucide-react';
+import { accuracyBand, formatDistance, mapsUrl } from '../../lib/geo';
+
+const BAND_TEXT = { green: 'text-emerald-600', amber: 'text-amber-600', red: 'text-rose-600', slate: 'text-slate-400' };
+
+/**
+ * Where one punch was made, as stored by the server: distance from the office,
+ * GPS accuracy and a map link to the exact coordinates. Admin-entered times
+ * have no GPS reading and are shown as manual entries.
+ */
+export function PunchLocation({ label, record, side }) {
+  if (!record?.[`punch_${side}_at`]) return null;
+  const source = record[`punch_${side}_source`];
+  const lat = record[`punch_${side}_latitude`];
+  const lng = record[`punch_${side}_longitude`];
+  const distance = record[`punch_${side}_distance_m`];
+  const accuracy = record[`punch_${side}_accuracy_m`];
+
+  if (source === 'admin' || lat == null) {
+    return (
+      <p className="flex items-center gap-1.5 text-xs whitespace-nowrap text-slate-500">
+        <span className="w-7 font-semibold text-slate-400">{label}</span>
+        <PenLine className="size-3 text-violet-500" /> Manual entry · no GPS
+      </p>
+    );
+  }
+  const band = accuracyBand(accuracy);
+  return (
+    <p className="flex items-center gap-1.5 text-xs whitespace-nowrap tabular-nums">
+      <span className="w-7 font-semibold text-slate-400">{label}</span>
+      <span className="font-semibold text-slate-700">{formatDistance(distance)}</span>
+      {accuracy != null && <span className={BAND_TEXT[band.tone]} title={`GPS accuracy: ${band.label}`}>±{Math.round(accuracy)} m</span>}
+      <a
+        href={mapsUrl(lat, lng)}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-0.5 font-semibold text-brand-600 hover:underline"
+        title={`${lat.toFixed(6)}, ${lng.toFixed(6)}`}
+      >
+        Map <ExternalLink className="size-3" />
+      </a>
+    </p>
+  );
+}
+
+/** Verification status of a day's punches: GPS-verified by the server, or entered manually by an admin. */
+export function LocationVerification({ record }) {
+  if (!record?.punch_in_at) return null;
+  const manual = record.punch_in_source === 'admin' || (record.punch_out_at && record.punch_out_source === 'admin');
+  return manual ? (
+    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-600">
+      <PenLine className="size-3" /> Manual entry
+    </span>
+  ) : (
+    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600" title="Location, accuracy and distance were verified by the server at punch time">
+      <MapPinCheck className="size-3" /> GPS verified
+    </span>
+  );
+}
+
+/** In + out locations with the verification status (admin tables). */
+export function PunchLocations({ record }) {
+  if (!record?.punch_in_at) return <span className="text-slate-300">—</span>;
+  return (
+    <div className="space-y-1">
+      <PunchLocation label="In" record={record} side="in" />
+      <PunchLocation label="Out" record={record} side="out" />
+      <LocationVerification record={record} />
+    </div>
+  );
+}

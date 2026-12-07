@@ -1,29 +1,48 @@
-// Location acquisition and distance logic (src/lib/geo.js), driven by a fake
-// navigator.geolocation that replays timed readings. Includes a replay of a
-// real "1.3–1.7 km away" case: Android Chrome with Approximate location.
+// Location acquisition, accuracy and distance logic (src/lib/geo.js), driven by
+// a fake navigator.geolocation that replays timed readings / errors. Covers the
+// field scenarios: inside / 50 / 200 / 299 / 301 m / 1 km, GPS disabled,
+// permission denied, weak signal, slow first fix, and a replay of the real
+// "1–2 km away" case (Android Chrome with Approximate location).
 import {
-  acquireVerifiedPosition, accuracyBand, chooseReading, distanceMeters, isApproximate, readingsAgree,
+  acquireVerifiedPosition, accuracyBand, chooseReading, distanceMeters, GEO_REQUEST, isApproximate, readingsAgree,
+  readingVerdict, suspicionFlags,
 } from '../src/lib/geo.js';
+import { detectPlatform, locationHelp } from '../src/lib/locationHelp.js';
 
 let pass = 0, fail = 0;
 const ok = (cond, label, extra) => {
   if (cond) { pass++; console.log('  PASS', label); }
   else { fail++; console.log('  FAIL', label, extra !== undefined ? JSON.stringify(extra) : ''); }
 };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const OFFICE = { lat: 19.1231243, lng: 72.8763854 }; // production office_settings
-const M_PER_DEG_LAT = 111194.9;
+const RADIUS = 300;
+const R = 6371008.8;
 
-// ── Distance ────────────────────────────────────────────────────────────────
-console.log('\nDistance (Haversine)');
-ok(Math.abs(distanceMeters(OFFICE.lat, OFFICE.lng, OFFICE.lat + 300 / M_PER_DEG_LAT, OFFICE.lng) - 300) < 0.5, '300 m due north measures 300 m');
-ok(distanceMeters(OFFICE.lat, OFFICE.lng, OFFICE.lat, OFFICE.lng) === 0, 'same point is 0 m');
+/** Exact point `d` metres from the office on bearing `deg` (spherical destination formula). */
+function offset(d, deg = 0) {
+  const δ = d / R, θ = (deg * Math.PI) / 180;
+  const φ1 = (OFFICE.lat * Math.PI) / 180, λ1 = (OFFICE.lng * Math.PI) / 180;
+  const φ2 = Math.asin(Math.sin(φ1) * Math.cos(δ) + Math.cos(φ1) * Math.sin(δ) * Math.cos(θ));
+  const λ2 = λ1 + Math.atan2(Math.sin(θ) * Math.sin(δ) * Math.cos(φ1), Math.cos(δ) - Math.sin(φ1) * Math.sin(φ2));
+  return { lat: (φ2 * 180) / Math.PI, lng: (λ2 * 180) / Math.PI };
+}
+
+// ── Distance / geofence ─────────────────────────────────────────────────────
+console.log('\nDistance (Haversine) and the 300 m geofence');
+for (const [d, inside] of [[0, true], [50, true], [200, true], [299, true], [300, true], [301, false], [1000, false]]) {
+  for (const bearing of [0, 90, 225]) {
+    const p = offset(d, bearing);
+    const m = distanceMeters(OFFICE.lat, OFFICE.lng, p.lat, p.lng);
+    ok(Math.abs(m - d) < 0.01 && (m <= RADIUS) === inside, `${d} m (bearing ${bearing}°) → ${inside ? 'inside' : 'outside'}`, { measured: m });
+  }
+}
 ok(Math.abs(distanceMeters(1, 2, 3, 4) - distanceMeters(3, 4, 1, 2)) < 1e-6, 'symmetric');
 ok(distanceMeters(OFFICE.lat, OFFICE.lng, OFFICE.lng, OFFICE.lat) > 5_000_000, 'swapping lat/lng is detectable (thousands of km)');
 
 // Attempts logged by the production server (coordinates rounded to 5 decimals,
-// distance computed by the database's own distance_m()). The browser formula
-// must agree with the server.
+// distance computed by the database's own distance_m()). Browser and server agree.
 const LOGGED = [
   [19.12820, 72.87850, 606], [19.12314, 72.87634, 5], [19.12455, 72.87568, 175], [19.12914, 72.87755, 680],
   [19.12739, 72.87752, 489], [19.12577, 72.87601, 297], [19.12567, 72.87572, 292], [19.11712, 72.86529, 1344],
@@ -35,46 +54,54 @@ for (const [lat, lng, server] of LOGGED) {
 }
 
 // ── Accuracy bands ──────────────────────────────────────────────────────────
-console.log('\nAccuracy bands');
-ok(accuracyBand(5).key === 'excellent' && accuracyBand(20).key === 'excellent', '≤20 m excellent');
+console.log('\nAccuracy bands (accuracy is never mixed into distance)');
+ok(accuracyBand(5).key === 'excellent' && accuracyBand(20).key === 'excellent', '0–20 m excellent');
 ok(accuracyBand(21).key === 'good' && accuracyBand(50).key === 'good', '20–50 m good');
 ok(accuracyBand(51).key === 'moderate' && accuracyBand(100).key === 'moderate', '50–100 m moderate');
-ok(accuracyBand(150).key === 'poor', '>100 m poor');
-ok(accuracyBand(2000).key === 'approximate' && isApproximate(2000) && !isApproximate(999), '≥1000 m approximate');
+ok(accuracyBand(150).key === 'poor' && accuracyBand(150).label === 'Poor', 'above 100 m poor');
+ok(accuracyBand(2000).key === 'approximate' && isApproximate(2000) && !isApproximate(999), '≥1000 m poor · approximate');
 ok(accuracyBand(null).key === 'unknown' && accuracyBand(0).key === 'unknown', 'missing accuracy is unknown');
 
 // ── Fake geolocation ────────────────────────────────────────────────────────
 /**
- * events: [{ at: ms after the request, lat, lng, acc, age?: ms old when delivered,
+ * events: [{ at: ms after the first request, lat, lng, acc, age?: ms old when delivered,
  *            via?: 'current' | 'watch' | 'both', error?: code }]
+ * Events are scheduled once; 'current' deliveries go to the latest pending
+ * getCurrentPosition call (retries included).
  */
 function fakeGeo(events) {
-  const state = { cleared: [], calls: [], timers: [] };
+  const state = { cleared: [], calls: [], timers: [], scheduled: false };
   let nextId = 1;
-  const sinks = { current: null, watch: null };
+  const sinks = { current: [], watch: null };
   const deliver = (e) => {
     if (e.error) {
-      const target = e.via === 'watch' ? sinks.watch : sinks.current ?? sinks.watch;
-      target?.error({ code: e.error, message: 'fake error' });
+      const err = { code: e.error, message: 'fake error' };
+      if (e.via !== 'watch') sinks.current.splice(0).forEach((s) => s.error(err));
+      if (e.via !== 'current' && sinks.watch && !state.cleared.includes(sinks.watch.id)) sinks.watch.error(err);
       return;
     }
-    const ts = Date.now() - (e.age ?? 0);
-    const pos = { coords: { latitude: e.lat, longitude: e.lng, accuracy: e.acc, altitude: null, speed: null }, timestamp: ts };
+    const pos = { coords: { latitude: e.lat, longitude: e.lng, accuracy: e.acc, altitude: e.alt ?? null, speed: null }, timestamp: Date.now() - (e.age ?? 0) };
     const via = e.via ?? 'watch';
-    if ((via === 'current' || via === 'both') && sinks.current) { const s = sinks.current; sinks.current = null; s.success(pos); }
+    if (via === 'current' || via === 'both') sinks.current.splice(0).forEach((s) => s.success(pos));
     if ((via === 'watch' || via === 'both') && sinks.watch && !state.cleared.includes(sinks.watch.id)) sinks.watch.success(pos);
+  };
+  const schedule = () => {
+    if (state.scheduled) return;
+    state.scheduled = true;
+    for (const e of events) state.timers.push(setTimeout(() => deliver(e), e.at));
   };
   return {
     state,
     getCurrentPosition(success, error, opts) {
       state.calls.push(['current', opts]);
-      sinks.current = { success, error };
-      for (const e of events) state.timers.push(setTimeout(() => deliver(e), e.at));
+      sinks.current.push({ success, error });
+      schedule();
     },
     watchPosition(success, error, opts) {
       state.calls.push(['watch', opts]);
       const id = nextId++;
       sinks.watch = { success, error, id };
+      schedule();
       return id;
     },
     clearWatch(id) { state.cleared.push(id); },
@@ -82,19 +109,21 @@ function fakeGeo(events) {
   };
 }
 
-const at = (dNorthM, dEastM = 0) => ({
-  lat: OFFICE.lat + dNorthM / M_PER_DEG_LAT,
-  lng: OFFICE.lng + dEastM / (M_PER_DEG_LAT * Math.cos((OFFICE.lat * Math.PI) / 180)),
-});
-const FAST = { targetAccuracy: 20, maxAccuracy: 50, maxWaitMs: 900, settleMs: 300, minReadings: 2 };
+const at = (d, bearing = 0) => offset(d, bearing);
+// Production timings scaled down ~33x: 30 s → 900 ms, settle 4 s → 120 ms, retry 8 s → 240 ms, …
+const FAST = {
+  targetAccuracy: 20, maxAccuracy: 50, maxWaitMs: 900, settleMs: 120, minReadings: 2,
+  retryEveryMs: 240, approximateGiveUpMs: 300, unavailableGiveUpMs: 240, freshMaxAgeMs: 15000,
+};
 async function run(events, opts = {}) {
   const geo = fakeGeo(events);
+  const progress = [];
   const t0 = Date.now();
   try {
-    const r = await acquireVerifiedPosition({ ...FAST, ...opts, geolocation: geo });
-    return { r, ms: Date.now() - t0, geo };
+    const r = await acquireVerifiedPosition({ ...FAST, onProgress: (p) => progress.push(p), ...opts, geolocation: geo });
+    return { r, ms: Date.now() - t0, geo, progress };
   } catch (err) {
-    return { err, ms: Date.now() - t0, geo };
+    return { err, ms: Date.now() - t0, geo, progress };
   } finally {
     geo.stop();
   }
@@ -102,98 +131,180 @@ async function run(events, opts = {}) {
 
 console.log('\nAcquisition: request options');
 {
-  const { geo } = await run([{ at: 10, ...at(50), acc: 8 }, { at: 40, ...at(51), acc: 7 }]);
+  ok(GEO_REQUEST.enableHighAccuracy === true && GEO_REQUEST.maximumAge === 0 && GEO_REQUEST.timeout === 30000, 'GEO_REQUEST = high accuracy, maximumAge 0, timeout 30000');
+  const { geo } = await run([{ at: 10, ...at(50), acc: 8 }, { at: 40, ...at(51), acc: 7 }], { requestOptions: GEO_REQUEST });
   const [kind, opts] = geo.state.calls[0];
-  ok(kind === 'current' && opts.enableHighAccuracy === true && opts.maximumAge === 0, 'getCurrentPosition: enableHighAccuracy + maximumAge 0');
-  ok(geo.state.calls[1][0] === 'watch' && geo.state.calls[1][1].maximumAge === 0, 'watchPosition: maximumAge 0');
+  ok(kind === 'current' && opts.enableHighAccuracy === true && opts.maximumAge === 0 && opts.timeout === 30000, 'getCurrentPosition uses GEO_REQUEST');
+  ok(geo.state.calls[1][0] === 'watch' && geo.state.calls[1][1].maximumAge === 0, 'watchPosition also used, maximumAge 0');
   ok(geo.state.cleared.length === 1, 'watch is cleared when finished');
 }
 
-console.log('\nAcquisition: real case replay (Android, Approximate location)');
+console.log('\nScenario: employee inside the office / 50 / 200 / 299 / 301 m / 1 km (good GPS)');
+for (const d of [0, 50, 200, 299, 301, 1000]) {
+  const p = at(d, 45);
+  const { r } = await run([{ at: 20, ...p, acc: 9 }, { at: 50, ...at(d, 45.5), acc: 8 }]);
+  const dist = r && distanceMeters(OFFICE.lat, OFFICE.lng, r.position.coords.latitude, r.position.coords.longitude);
+  const verdict = r && readingVerdict(r, { maxAccuracy: 50, maxAgeS: 120 });
+  ok(r && verdict === null && Math.abs(dist - d) < 0.01 && (dist <= RADIUS) === (d <= RADIUS),
+    `${d} m: reading accepted for submission, distance ${dist?.toFixed(2)} m → ${d <= RADIUS ? 'inside' : 'outside (server rejects)'}`);
+}
+
+console.log('\nScenario: real case replay (Android Chrome, Approximate location)');
 {
-  // Both production attempts: ±2000 m, identical coordinates, delivered ~5 min old.
+  // Production attempts: ±2000 m, identical coordinates, delivered 48 s – 5 min old.
   const { r, ms } = await run([
     { at: 20, lat: 19.11712, lng: 72.86529, acc: 2000, age: 284_000, via: 'both' },
-    { at: 400, lat: 19.11712, lng: 72.86529, acc: 2000, age: 284_400 },
+    { at: 200, lat: 19.11712, lng: 72.86529, acc: 2000, age: 284_200 },
   ]);
-  ok(r && r.approximate === true, 'flagged as approximate location', r && { approximate: r.approximate });
-  ok(r && r.cached === true, 'flagged as cached (reading was minutes old)');
-  ok(r && r.quality === 'approximate', 'quality = approximate');
-  ok(ms >= FAST.maxWaitMs - 50, 'does not finish early on approximate readings (waits for a real fix)', ms);
-}
-
-console.log('\nAcquisition: normal GPS');
-{
-  const { r, ms } = await run([{ at: 30, ...at(120), acc: 9 }, { at: 80, ...at(122), acc: 6 }]);
-  ok(r && r.chosen.accuracy === 6, 'picks the most accurate fresh reading');
-  ok(r && !r.approximate && !r.cached && !r.unstable, 'not approximate / cached / unstable');
-  ok(ms < FAST.settleMs, 'finishes early once two precise readings agree', ms);
-  ok(r && r.readingCount === 2 && r.freshCount === 2, 'counts readings');
-}
-
-console.log('\nAcquisition: coarse network fix first, GPS later');
-{
-  const { r } = await run([{ at: 10, ...at(900), acc: 1500 }, { at: 60, ...at(100), acc: 14 }, { at: 120, ...at(101), acc: 12 }]);
-  ok(r && r.chosen.accuracy === 12 && !r.approximate, 'ignores the coarse first reading');
-  ok(r && Math.round(distanceMeters(OFFICE.lat, OFFICE.lng, r.position.coords.latitude, r.position.coords.longitude)) <= 102, 'distance comes from the GPS fix');
-}
-
-console.log('\nAcquisition: stale cached reading vs fresh reading');
-{
-  const { r } = await run([{ at: 10, ...at(20), acc: 8, age: 120_000, via: 'current' }, { at: 60, ...at(150), acc: 30 }]);
-  ok(r && r.chosen.accuracy === 30 && r.cached === false, 'prefers the fresh reading over a more "accurate" cached one');
+  ok(r && r.approximate === true && r.cached === true && r.quality === 'approximate', 'flagged approximate + cached');
+  ok(ms >= FAST.approximateGiveUpMs - 20 && ms < FAST.maxWaitMs - 100, 'stops early instead of waiting the full 30 s (precise fix will not come)', ms);
+  ok(readingVerdict(r, { maxAccuracy: 50 }) === 'APPROXIMATE', 'not submitted: employee is asked to turn on precise location');
 }
 {
-  const { r } = await run([{ at: 10, ...at(20), acc: 8, age: 120_000, via: 'both' }]);
-  ok(r && r.cached === true && r.chosen.accuracy === 8, 'cached reading used only when nothing fresh arrives, and flagged');
+  // A genuine cold start: coarse cell fix first, GPS arrives later → must not give up early.
+  const { r } = await run([{ at: 10, ...at(900), acc: 1500 }, { at: 450, ...at(100), acc: 14 }, { at: 500, ...at(101), acc: 12 }]);
+  ok(r && r.chosen.accuracy === 12 && !r.approximate, 'fresh coarse fix followed by GPS: waits for GPS and uses it');
 }
 
-console.log('\nAcquisition: unstable readings');
+console.log('\nScenario: weak GPS signal');
 {
-  const { r, ms } = await run([{ at: 20, ...at(0), acc: 15 }, { at: 60, ...at(400), acc: 15 }]);
-  ok(r && r.unstable === true, 'readings 400 m apart with ±15 m are flagged unstable');
-  ok(ms >= FAST.settleMs - 30, 'disagreeing readings do not trigger an early finish', ms);
-  ok(r && r.spreadM >= 390, 'reports the spread', r && r.spreadM);
+  const { r, geo, progress } = await run([{ at: 20, ...at(120), acc: 140 }, { at: 60, ...at(130), acc: 120, via: 'watch' }]);
+  const retries = geo.state.calls.filter(([k]) => k === 'current').length - 1;
+  ok(retries >= 2, 'automatically re-requests a fresh fix while accuracy is poor', retries);
+  ok(r && r.chosen.accuracy === 120 && readingVerdict(r, { maxAccuracy: 50 }) === 'WEAK_GPS', 'poor reading is never submitted (WEAK_GPS)');
+  ok(progress.some((p) => p.phase === 'improving' && p.best?.accuracy === 120), 'progress reports "improving" with live accuracy');
 }
-
-console.log('\nAcquisition: one fix only (phone standing still)');
 {
-  const { r, ms } = await run([{ at: 20, ...at(80), acc: 11, via: 'both' }]);
-  ok(r && r.chosen.accuracy === 11, 'accepts a single good fix after the settle window');
-  ok(ms >= FAST.settleMs - 30 && ms < FAST.maxWaitMs, 'waited for confirmation, then settled', ms);
-  ok(r && r.readingCount === 1, 'duplicate delivery (current + watch) counted once');
+  const { r } = await run([{ at: 20, ...at(120), acc: 140 }, { at: 400, ...at(121), acc: 18, via: 'current' }, { at: 430, ...at(122), acc: 15 }]);
+  ok(r && r.chosen.accuracy === 15 && readingVerdict(r, { maxAccuracy: 50 }) === null, 'signal improves during the retry window → accepted');
 }
 
-console.log('\nAcquisition: readings are never averaged');
+console.log('\nScenario: slow GPS detection');
 {
-  const a = at(10), b = at(30);
-  const { r } = await run([{ at: 20, ...a, acc: 12 }, { at: 60, ...b, acc: 10 }]);
-  const c = r?.position.coords;
-  ok(c && ((c.latitude === a.lat && c.longitude === a.lng) || (c.latitude === b.lat && c.longitude === b.lng)), 'submitted coordinates are one real reading');
+  const { r, ms, progress } = await run([{ at: 650, ...at(80), acc: 12, via: 'both' }, { at: 700, ...at(81), acc: 10 }]);
+  ok(r && r.chosen.accuracy === 10, 'first fix after ~20 s (scaled) still succeeds within the 30 s window', ms);
+  ok(progress[0]?.phase === 'detecting', 'progress starts with "detecting"');
+}
+{
+  const { err, ms } = await run([]);
+  ok(err?.code === 'TIMEOUT' && ms >= FAST.maxWaitMs - 20, 'no fix at all → TIMEOUT after the full window', { code: err?.code, ms });
 }
 
-console.log('\nAcquisition: errors');
+console.log('\nScenario: GPS disabled / location unavailable');
+{
+  const { err, ms } = await run([{ at: 10, error: 2 }, { at: 30, error: 2, via: 'watch' }, { at: 260, error: 2 }]);
+  ok(err?.code === 'POSITION_UNAVAILABLE', 'reported as location unavailable (turn on GPS)', err?.code);
+  ok(ms < FAST.maxWaitMs - 200, 'gives up early instead of hanging for 30 s', ms);
+}
+{
+  const { r } = await run([{ at: 10, error: 2 }, { at: 120, ...at(60), acc: 11, via: 'both' }]);
+  ok(r && r.chosen.accuracy === 11, 'one transient "unavailable" (common on iPhone) then a fix → succeeds');
+}
+
+console.log('\nScenario: location permission denied');
 {
   const { err, ms } = await run([{ at: 20, error: 1 }]);
-  ok(err?.code === 'PERMISSION_DENIED' && ms < 200, 'permission denied rejects immediately', { code: err?.code, ms });
+  ok(err?.code === 'PERMISSION_DENIED' && ms < 150, 'permission denied rejects immediately', { code: err?.code, ms });
+}
+
+console.log('\nAcquisition: reading selection');
+{
+  const { r, ms } = await run([{ at: 30, ...at(120), acc: 9 }, { at: 60, ...at(121), acc: 6 }]);
+  ok(r && r.chosen.accuracy === 6 && !r.approximate && !r.cached && !r.unstable, 'picks the most accurate fresh reading');
+  ok(ms < FAST.settleMs + 60, 'finishes early once two precise readings agree', ms);
 }
 {
-  const { err } = await run([]);
-  ok(err?.code === 'TIMEOUT', 'no reading at all times out');
+  const { r } = await run([{ at: 10, ...at(20), acc: 8, age: 120_000, via: 'current' }, { at: 60, ...at(150), acc: 30 }]);
+  ok(r && r.chosen.accuracy === 30 && r.cached === false, 'prefers a fresh reading over a more "accurate" cached one');
 }
 {
-  const { err } = await run([{ at: 20, error: 2 }]);
-  ok(err?.code === 'POSITION_UNAVAILABLE', 'location services off is reported as unavailable');
+  const { r } = await run([{ at: 20, ...at(0), acc: 15 }, { at: 60, ...at(400), acc: 15 }]);
+  ok(r && r.unstable === true && r.spreadM >= 390, 'readings 400 m apart with ±15 m are flagged unstable');
+}
+{
+  const { r, ms } = await run([{ at: 20, ...at(80), acc: 11, via: 'both' }]);
+  ok(r && r.chosen.accuracy === 11 && r.readingCount === 1 && ms >= FAST.settleMs, 'single fix accepted after the settle window; duplicate delivery counted once');
+}
+{
+  const a = at(10), b = at(30);
+  const { r } = await run([{ at: 20, ...a, acc: 12 }, { at: 50, ...b, acc: 10 }]);
+  const c = r?.position.coords;
+  ok(c && ((c.latitude === a.lat && c.longitude === a.lng) || (c.latitude === b.lat && c.longitude === b.lng)), 'readings are never averaged');
+}
+{
+  const { r } = await run([{ at: 20, ...at(40), acc: 9, alt: 14.5 }, { at: 50, ...at(41), acc: 8, alt: 14.9 }]);
+  ok(r && r.readings.every((x) => typeof x.altitude === 'number') && typeof r.chosen.timestamp === 'number', 'captures latitude, longitude, accuracy, timestamp and altitude');
+}
+
+console.log('\nAcquisition: tracking stops when finished');
+{
+  const { geo } = await run([{ at: 20, ...at(100), acc: 140 }]);
+  const calls = geo.state.calls.length;
+  await wait(600);
+  ok(geo.state.calls.length === calls && geo.state.cleared.length === 1, 'no further requests after the result (watch + retry timer cleared)');
+}
+
+console.log('\nreadingVerdict (checked before submitting)');
+{
+  const now = Date.now();
+  const v = (acc, ageS = 2, approximate = false) => ({ chosen: { accuracy: acc, timestamp: now - ageS * 1000 }, approximate });
+  ok(readingVerdict(v(12), { maxAccuracy: 50, maxAgeS: 120, nowMs: now }) === null, '±12 m fresh → submit');
+  ok(readingVerdict(v(50), { maxAccuracy: 50, maxAgeS: 120, nowMs: now }) === null, '±50 m (limit) → submit');
+  ok(readingVerdict(v(51), { maxAccuracy: 50, maxAgeS: 120, nowMs: now }) === 'WEAK_GPS', '±51 m → fresh reading needed');
+  ok(readingVerdict(v(2000, 2, true), { maxAccuracy: 50, maxAgeS: 120, nowMs: now }) === 'APPROXIMATE', 'approximate → precise location needed');
+  ok(readingVerdict(v(12, 200), { maxAccuracy: 50, maxAgeS: 120, nowMs: now }) === 'OLD_READING', '200 s old → fresh reading needed');
+  ok(readingVerdict(null) === 'NO_READING', 'no reading');
+}
+
+console.log('\nSuspicious GPS heuristics');
+{
+  const t = Date.now();
+  const rd = (p, acc, i, ageMs = 500) => ({ latitude: p.lat, longitude: p.lng, accuracy: acc, timestamp: t - 10_000 + i * 1000, ageMs });
+  const p = at(120);
+  const office = { latitude: OFFICE.lat, longitude: OFFICE.lng };
+  ok(suspicionFlags([rd(p, 5, 0), rd(p, 5, 1), rd(p, 5, 2), rd(p, 5, 3)]).includes('identical_readings'), '4 identical fresh fixes → identical_readings');
+  ok(suspicionFlags([rd(at(120), 6, 0), rd(at(121), 5, 1), rd(at(119), 7, 2), rd(at(120.5), 6, 3)]).length === 0, 'normal GPS jitter → no flags');
+  ok(suspicionFlags([rd({ lat: OFFICE.lat, lng: OFFICE.lng }, 5, 0)], { office }).includes('exact_office_coordinates'), 'exact office coordinates');
+  ok(suspicionFlags([rd(p, 0.5, 0)]).includes('unrealistic_accuracy'), 'accuracy under 1 m');
+  ok(suspicionFlags([rd(at(0), 5, 0), rd(at(3000), 5, 2)]).includes('impossible_jump'), '3 km in 2 s → impossible_jump');
+  ok(suspicionFlags([rd(p, 5, 0, -60_000)]).includes('future_timestamp'), 'reading timestamp in the future');
+  const { r } = await run([{ at: 20, lat: OFFICE.lat, lng: OFFICE.lng, acc: 5 }, { at: 50, lat: OFFICE.lat, lng: OFFICE.lng, acc: 5 }], { office });
+  ok(r && r.flags.includes('exact_office_coordinates'), 'acquisition result carries the flags');
+}
+
+console.log('\nMobile browsers: platform detection and fix-it steps');
+{
+  const UA = {
+    androidChrome: 'Mozilla/5.0 (Linux; Android 14; SM-A146B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    androidWebView: 'Mozilla/5.0 (Linux; Android 14; SM-A146B; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36',
+    samsung: 'Mozilla/5.0 (Linux; Android 14; SM-A146B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36',
+    iphoneSafari: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+    iphoneChrome: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1',
+    instagram: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 357.0.0',
+  };
+  const P = Object.fromEntries(Object.entries(UA).map(([k, ua]) => [k, detectPlatform(ua)]));
+  ok(P.androidChrome.os === 'android' && P.androidChrome.browser === 'chrome' && !P.androidChrome.inApp, 'Android Chrome detected');
+  ok(P.iphoneSafari.os === 'ios' && P.iphoneSafari.browser === 'safari' && !P.iphoneSafari.inApp, 'iPhone Safari detected');
+  ok(P.iphoneChrome.os === 'ios' && P.iphoneChrome.browser === 'chrome' && !P.iphoneChrome.inApp, 'iPhone Chrome detected');
+  ok(P.samsung.browser === 'samsung', 'Samsung Internet detected');
+  ok(P.androidWebView.inApp && P.instagram.inApp, 'Android WebView / in-app browsers detected');
+  const steps = (issue, k) => locationHelp(issue, P[k]).steps.join(' ');
+  ok(/Use precise location/.test(steps('approximate', 'androidChrome')) && /Chrome/.test(steps('approximate', 'androidChrome')), 'Android: "Use precise location" for Chrome');
+  ok(/Safari Websites/.test(steps('approximate', 'iphoneSafari')) && /Precise Location/.test(steps('approximate', 'iphoneSafari')), 'iPhone Safari: Safari Websites → Precise Location');
+  ok(/"Chrome"/.test(steps('approximate', 'iphoneChrome')), 'iPhone Chrome: Chrome app location permission');
+  ok(/aA/.test(steps('denied', 'iphoneSafari')) && /Permissions|Site settings/.test(steps('denied', 'androidChrome')), 'permission-denied steps per browser');
+  ok(/Location/.test(steps('off', 'androidChrome')) && /Location Services/.test(steps('off', 'iphoneSafari')), 'GPS-off steps per platform');
+  ok(/Open in Chrome/.test(steps('inapp', 'androidWebView')) && /Open in Safari/.test(steps('inapp', 'instagram')), 'in-app browser: open in Chrome / Safari');
 }
 
 console.log('\nchooseReading helpers');
 {
+  const p = at(15);
   const r1 = { latitude: OFFICE.lat, longitude: OFFICE.lng, accuracy: 10, timestamp: 1, ageMs: 100 };
-  const r2 = { ...at(15), latitude: at(15).lat, longitude: at(15).lng, accuracy: 10, timestamp: 2, ageMs: 100 };
+  const r2 = { latitude: p.lat, longitude: p.lng, accuracy: 10, timestamp: 2, ageMs: 100 };
   ok(readingsAgree(r1, r2), '15 m apart with ±10 m each agree');
   ok(chooseReading([]) === null, 'no readings → null');
-  const v = chooseReading([r1, { ...r2, accuracy: 10 }]);
-  ok(v.chosen === r2 || v.chosen.timestamp === 2, 'equal accuracy → most recent wins');
+  ok(chooseReading([r1, r2]).chosen === r2, 'equal accuracy → most recent wins');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -51,7 +51,7 @@ export function accuracyBand(accuracy) {
   if (a <= 50) return { key: 'good', label: 'Good', tone: 'green' };
   if (a <= 100) return { key: 'moderate', label: 'Moderate', tone: 'amber' };
   if (a < APPROXIMATE_ACCURACY_M) return { key: 'poor', label: 'Poor', tone: 'red' };
-  return { key: 'approximate', label: 'Approximate', tone: 'red' };
+  return { key: 'approximate', label: 'Poor · approximate', tone: 'red' };
 }
 
 export const isApproximate = (accuracy) => Number(accuracy) >= APPROXIMATE_ACCURACY_M;
@@ -72,9 +72,9 @@ export function geoErrorFromPosition(err) {
         'Location permission was denied. Allow location access for this website in your browser settings, then reload the page.');
     case 2:
       return new GeoError('POSITION_UNAVAILABLE',
-        'Your location is unavailable. Turn on GPS / Location Services on your device and try again.');
+        'Your phone could not provide a location. Turn on Location / GPS on your device, then try again.');
     case 3:
-      return new GeoError('TIMEOUT', 'Getting your location took too long. Move to an open area or near a window and try again.');
+      return new GeoError('TIMEOUT', 'No GPS signal yet. Move to an open area or near a window and try again.');
     default:
       return new GeoError('UNKNOWN', err?.message || 'Could not get your location.');
   }
@@ -163,32 +163,72 @@ export function chooseReading(readings, { maxAccuracy = 50, freshMaxAgeMs = FRES
   };
 }
 
+/** Options for every location request: real GPS, never a cached position, 30 s per request. */
+export const GEO_REQUEST = Object.freeze({ enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+
 /**
- * Collects several high-accuracy readings for a punch and returns the most
- * reliable one together with diagnostics. It does not trust the first reading:
+ * Heuristic signs of a mocked / manipulated location in the readings of one
+ * attempt. Informational only (shown to admins): a browser cannot reliably
+ * detect every spoofing method, and the server never trusts these values.
+ */
+export function suspicionFlags(readings, { office = null, freshMaxAgeMs = FRESH_MAX_AGE_MS } = {}) {
+  const flags = new Set();
+  if (readings.some((r) => r.accuracy > 0 && r.accuracy < 1)) flags.add('unrealistic_accuracy');
+  if (office && readings.some((r) => r.latitude === office.latitude && r.longitude === office.longitude)) flags.add('exact_office_coordinates');
+  if (readings.some((r) => r.ageMs < -5000)) flags.add('future_timestamp');
+  // Real GPS jitters slightly between fixes; mock-location apps often repeat one exact fix.
+  const precise = readings.filter((r) => isFresh(r, freshMaxAgeMs) && r.accuracy < 100);
+  if (precise.length >= 4 && precise.every((r) => r.latitude === precise[0].latitude
+    && r.longitude === precise[0].longitude && r.accuracy === precise[0].accuracy)) flags.add('identical_readings');
+  // A precise fix that jumps faster than a car within seconds.
+  const sorted = [...precise].sort((a, b) => a.timestamp - b.timestamp);
+  for (let i = 1; i < sorted.length; i++) {
+    const a = sorted[i - 1], b = sorted[i];
+    const d = distanceMeters(a.latitude, a.longitude, b.latitude, b.longitude);
+    const dt = Math.max(1, (b.timestamp - a.timestamp) / 1000);
+    if (d > 200 + a.accuracy + b.accuracy && d / dt > 70) { flags.add('impossible_jump'); break; }
+  }
+  return [...flags];
+}
+
+/**
+ * Collects several fresh, high-accuracy readings for a punch and returns the
+ * most reliable one together with diagnostics. It never trusts a single reading:
  *
- * - every request uses enableHighAccuracy and maximumAge 0 (no cached fixes);
+ * - every request uses GEO_REQUEST (enableHighAccuracy, maximumAge 0, 30 s);
+ *   getCurrentPosition and watchPosition run together to get improving fixes;
  * - readings that arrive already old (OS cache, Android approximate location)
  *   are kept for diagnostics but not preferred;
- * - it finishes early only when `minReadings` fresh readings reach
- *   `targetAccuracy` and agree with each other; after the first usable reading
- *   it waits at most `settleMs` for confirmation (some phones emit a single fix
- *   while standing still), and never longer than `maxWaitMs` overall;
- * - approximate readings (±1 km or worse) are reported as such.
+ * - finishes early when `minReadings` fresh readings reach `targetAccuracy` and
+ *   agree; after the first usable reading it waits at most `settleMs` for
+ *   confirmation (a phone standing still may emit one fix only);
+ * - while no reading is good enough it re-requests a fix every `retryEveryMs`
+ *   (automatic retry for a weak signal), up to `maxWaitMs` in total;
+ * - stops early when the browser offers only an approximate location
+ *   (`approximateGiveUpMs`) or location services stay unavailable
+ *   (`unavailableGiveUpMs`) — waiting longer would not help;
+ * - permission denied stops immediately; all watches are cleared at the end.
  *
- * Resolves `{ position, readings, ...chooseReading() }`. The server still
- * re-checks accuracy, reading age and distance itself.
+ * `onProgress({ phase: 'detecting' | 'improving', readingCount, best, elapsedMs })`
+ * reports real progress. Resolves `{ position, readings, flags, ...chooseReading() }`.
+ * The server re-checks accuracy, reading age and distance itself.
  */
 export function acquireVerifiedPosition({
   targetAccuracy = 20,
   maxAccuracy = 50,
-  maxWaitMs = 15000,
+  maxWaitMs = 30000,
   minReadings = 2,
   settleMs = 4000,
+  retryEveryMs = 8000,
+  approximateGiveUpMs = 10000,
+  unavailableGiveUpMs = 8000,
   freshMaxAgeMs = FRESH_MAX_AGE_MS,
+  office = null,
+  onProgress = null,
   seed = null,
   // Injected only by tests; the browser API (with its HTTPS check) is used otherwise.
   geolocation = null,
+  requestOptions = GEO_REQUEST,
   now = () => Date.now(),
 } = {}) {
   if (!geolocation) {
@@ -199,33 +239,65 @@ export function acquireVerifiedPosition({
 
   const startedAt = now();
   const readings = [];
+  const elapsed = () => now() - startedAt;
 
   return new Promise((resolve, reject) => {
     let done = false;
     let watchId = null;
     let settleTimer = null;
     let lastError = null;
+    let unavailableErrors = 0;
+    const timers = [];
 
     const cleanup = () => {
-      clearTimeout(deadline);
+      timers.forEach((t) => { clearTimeout(t); clearInterval(t); });
       clearTimeout(settleTimer);
       if (watchId !== null) geolocation.clearWatch(watchId);
     };
 
-    const finish = () => {
-      if (done) return;
+    const fail = (err) => {
       done = true;
       cleanup();
+      err.readings = readings;
+      err.elapsedMs = elapsed();
+      reject(err);
+    };
+
+    const finish = () => {
+      if (done) return;
       const verdict = chooseReading(readings, { maxAccuracy, freshMaxAgeMs });
       if (!verdict) {
-        const err = lastError ? geoErrorFromPosition(lastError) : geoErrorFromPosition({ code: 3 });
-        err.readings = readings;
-        err.elapsedMs = now() - startedAt;
-        reject(err);
+        fail(geoErrorFromPosition(lastError ?? { code: 3 }));
         return;
       }
-      resolve({ position: positionFromSnapshot(verdict.chosen), readings, startedAt, elapsedMs: now() - startedAt, ...verdict });
+      done = true;
+      cleanup();
+      resolve({
+        position: positionFromSnapshot(verdict.chosen),
+        readings,
+        flags: suspicionFlags(readings, { office, freshMaxAgeMs }),
+        startedAt,
+        elapsedMs: elapsed(),
+        ...verdict,
+      });
     };
+
+    const report = () => {
+      if (!onProgress || done) return;
+      const v = chooseReading(readings, { maxAccuracy, freshMaxAgeMs });
+      try {
+        onProgress({ phase: readings.length ? 'improving' : 'detecting', readingCount: readings.length, best: v?.chosen ?? null, elapsedMs: elapsed() });
+      } catch { /* a UI error must not break acquisition */ }
+    };
+
+    const hasUsable = () => readings.some((r) => isFresh(r, freshMaxAgeMs) && r.accuracy <= maxAccuracy);
+
+    // Android "Approximate location" / iPhone "Precise Location" off: only ±1 km+
+    // readings that are stale or frozen. A precise fix will not come, so stop.
+    const onlyApproximate = () => readings.length > 0
+      && readings.every((r) => isApproximate(r.accuracy))
+      && (!readings.some((r) => isFresh(r, freshMaxAgeMs))
+        || (readings.length >= 2 && readings.every((r) => r.latitude === readings[0].latitude && r.longitude === readings[0].longitude)));
 
     const add = (reading) => {
       if (done) return;
@@ -242,41 +314,60 @@ export function acquireVerifiedPosition({
       const precise = usable.filter((r) => r.accuracy <= targetAccuracy);
       if (precise.length >= minReadings) {
         const [a, b] = precise.slice(-2);
-        if (readingsAgree(a, b)) finish();
+        if (readingsAgree(a, b)) { finish(); return; }
       }
+      if (elapsed() >= approximateGiveUpMs && onlyApproximate()) { finish(); return; }
+      report();
     };
 
     const onPosition = (source) => (pos) => add(snapshotPosition(pos, source, now()));
     const onError = (err) => {
       if (done) return;
       if (err?.code === 1) {
-        // Permission denied: stop immediately.
-        done = true;
-        cleanup();
-        const e = geoErrorFromPosition(err);
-        e.readings = readings;
-        e.elapsedMs = now() - startedAt;
-        reject(e);
-      } else {
-        lastError = err; // transient: keep listening until the deadline
+        fail(geoErrorFromPosition(err)); // permission denied: stop immediately
+        return;
       }
+      lastError = err; // unavailable / timeout: keep trying until the deadline
+      if (err?.code === 2) unavailableErrors += 1;
+      if (!readings.length && unavailableErrors >= 2 && elapsed() >= unavailableGiveUpMs) finish();
     };
 
-    const deadline = setTimeout(finish, maxWaitMs);
+    timers.push(setTimeout(finish, maxWaitMs));
+    timers.push(setTimeout(() => { if (!done && onlyApproximate()) finish(); }, approximateGiveUpMs));
+    timers.push(setInterval(() => {
+      if (done) return;
+      if (!readings.length && unavailableErrors >= 2 && elapsed() >= unavailableGiveUpMs) { finish(); return; }
+      // Automatic retry while the signal is weak: ask for a brand-new fix.
+      if (!hasUsable()) geolocation.getCurrentPosition(onPosition('retry'), onError, requestOptions);
+    }, retryEveryMs));
 
-    // A recent reading from the page's live watcher counts as one reading
-    // (it still has to be confirmed or survive the settle window).
+    // Optional extra reading (not used for punches, which always start fresh).
     if (seed?.coords) add(snapshotPosition(seed, 'live', now()));
 
-    const opts = { enableHighAccuracy: true, maximumAge: 0, timeout: maxWaitMs };
-    geolocation.getCurrentPosition(onPosition('current'), onError, opts);
-    if (!done) watchId = geolocation.watchPosition(onPosition('watch'), onError, opts);
+    report();
+    geolocation.getCurrentPosition(onPosition('current'), onError, requestOptions);
+    if (!done) watchId = geolocation.watchPosition(onPosition('watch'), onError, requestOptions);
   });
 }
 
+/**
+ * Client-side check of a verified reading before it is submitted for a punch.
+ * Returns null when it may be sent, otherwise why a fresh reading is needed:
+ * APPROXIMATE (browser has only approximate location), WEAK_GPS (accuracy worse
+ * than the office limit) or OLD_READING (older than the server accepts).
+ * The server applies the same rules, plus the geofence, independently.
+ */
+export function readingVerdict(verified, { maxAccuracy = 50, maxAgeS = 120, nowMs = Date.now() } = {}) {
+  if (!verified?.chosen) return 'NO_READING';
+  if (verified.approximate) return 'APPROXIMATE';
+  if (!(verified.chosen.accuracy > 0) || verified.chosen.accuracy > maxAccuracy) return 'WEAK_GPS';
+  if (maxAgeS > 0 && (nowMs - verified.chosen.timestamp) / 1000 > maxAgeS) return 'OLD_READING';
+  return null;
+}
+
 /** Single best position (used by the admin "use my current location" button). */
-export function acquirePosition({ targetAccuracy = 20, maxWaitMs = 12000, maxAccuracy = 50, seed = null } = {}) {
-  return acquireVerifiedPosition({ targetAccuracy, maxAccuracy, maxWaitMs, seed }).then((r) => {
+export function acquirePosition({ targetAccuracy = 20, maxWaitMs = 20000, maxAccuracy = 50 } = {}) {
+  return acquireVerifiedPosition({ targetAccuracy, maxAccuracy, maxWaitMs }).then((r) => {
     const pos = r.position;
     pos.verification = r;
     return pos;

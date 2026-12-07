@@ -13,8 +13,13 @@ export function detectPlatform(ua = typeof navigator !== 'undefined' ? navigator
   else if (/Chrome\//i.test(ua)) browser = 'chrome';
   else if (/Safari/i.test(ua)) browser = 'safari';
   const os = ios ? 'ios' : android ? 'android' : 'desktop';
+  // Browsers built into other apps (Android WebView, Facebook, Instagram, …) often block or limit GPS.
+  const inApp = /; wv\)|FBAN|FBAV|FB_IAB|Instagram|Line\/|Snapchat|LinkedInApp|MicroMessenger/i.test(ua)
+    || (ios && !/Safari\//i.test(ua) && !/CriOS|FxiOS|EdgiOS/i.test(ua) && /AppleWebKit/i.test(ua));
   const names = { samsung: 'Samsung Internet', chrome: 'Chrome', firefox: 'Firefox', edge: 'Edge', safari: 'Safari', browser: 'your browser' };
-  return { os, browser, browserName: names[browser], label: `${names[browser]} on ${os === 'ios' ? 'iPhone' : os === 'android' ? 'Android' : 'computer'}` };
+  const device = os === 'ios' ? 'iPhone' : os === 'android' ? 'Android' : 'computer';
+  const label = inApp ? `In-app browser on ${device}` : `${names[browser]} on ${device}`;
+  return { os, browser, inApp, browserName: inApp ? 'this app' : names[browser], label };
 }
 
 function appName(p) {
@@ -100,7 +105,27 @@ function weakSteps(p) {
   return steps;
 }
 
+function inAppSteps(p) {
+  if (p.os === 'ios') {
+    return [
+      'Tap the Share or compass icon (or ••• menu) in this screen → "Open in Safari".',
+      'Or copy the page address and paste it into Safari.',
+      'Allow location when Safari asks, then punch from there.',
+    ];
+  }
+  return [
+    'Tap the ⋮ menu (top-right) → "Open in Chrome" / "Open in browser".',
+    'Or copy the page address and paste it into Chrome.',
+    'Allow location when Chrome asks, then punch from there.',
+  ];
+}
+
 const ISSUES = {
+  inapp: {
+    title: 'Open this page in Chrome or Safari',
+    why: () => 'This page is open inside another app’s built-in browser (for example Instagram, Facebook or an app link). These browsers often block GPS or give only a rough location.',
+    steps: inAppSteps,
+  },
   approximate: {
     title: 'Your phone is sharing only an approximate location',
     why: (p) => `${appName(p)} has permission for an approximate location only, so this website receives a position that can be 1–3 km off — even though apps like Google Maps (which have their own "precise" permission) show the right place. The office zone needs your precise location.`,
@@ -117,8 +142,8 @@ const ISSUES = {
     steps: offSteps,
   },
   weak: {
-    title: 'Your location is not precise enough yet',
-    why: () => 'The phone has not got a precise GPS fix yet (common indoors).',
+    title: 'GPS signal is weak',
+    why: () => 'The phone has not got a precise GPS fix yet (common indoors, in basements or with Battery saver on).',
     steps: weakSteps,
   },
   cached: {

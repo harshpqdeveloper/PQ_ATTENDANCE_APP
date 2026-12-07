@@ -162,7 +162,7 @@ export default function SettingsPage() {
   const useCurrentLocation = async () => {
     setLocating(true);
     try {
-      const pos = await acquirePosition({ targetAccuracy: 15, maxWaitMs: 15000 });
+      const pos = await acquirePosition({ targetAccuracy: 15, maxWaitMs: 30000 });
       setMyPos(pos);
       const acc = Math.round(pos.coords.accuracy);
       // Never overwrite the office location with a rough (Wi-Fi / IP based) fix.

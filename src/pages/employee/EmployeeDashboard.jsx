@@ -25,7 +25,7 @@ import { GeofenceRadar } from '../../components/attendance/GeofenceRadar';
 import { LocationHelp } from '../../components/attendance/LocationHelp';
 import { DayRow } from '../../components/attendance/StatusBadges';
 import { buildMonthDays, dayStatus, holidayMapOf, joinDateKey, liveWorkMinutes, summarizeDays } from '../../lib/attendance';
-import { accuracyBand, distanceMeters, formatDistance, isApproximate, mapsUrl } from '../../lib/geo';
+import { accuracyBand, distanceMeters, formatDistance, isApproximate, mapsUrl, readingVerdict } from '../../lib/geo';
 import { buildGpsDiagnostics, logGpsDiagnostics } from '../../lib/gpsDiagnostics';
 import { detectPlatform } from '../../lib/locationHelp';
 import { errorMessage } from '../../lib/errors';
@@ -73,17 +73,24 @@ function ReadingAge({ timestamp }) {
 }
 
 // ── Location state ────────────────────────────────────────────────────────
-function useLocationState(geo, settings) {
+const STALE_READING_MS = 60000;
+const PLATFORM = detectPlatform();
+
+function useLocationState(geo, settings, verifiedPos) {
   return useMemo(() => {
     if (geo.support) return { key: 'unsupported' };
-    if (geo.permission === 'denied') return { key: 'denied' };
+    if (geo.permission === 'denied' || geo.error?.code === 'PERMISSION_DENIED') return { key: 'denied' };
     const pos = geo.position;
     if (!pos) {
-      if (geo.error && geo.error.code !== 'TIMEOUT') return { key: 'error' };
-      if (geo.watching) return { key: 'locating' };
+      if (geo.error?.code === 'POSITION_UNAVAILABLE') return { key: 'unavailable' };
+      if (geo.error?.code === 'TIMEOUT') return { key: 'slow' };
+      if (geo.error) return { key: 'error' };
+      if (geo.watching) return { key: geo.permission === 'prompt' ? 'requesting' : 'locating' };
       return { key: 'idle' };
     }
     if (!settings) return { key: 'locating' };
+    // Haversine distance between this reading and the saved office location.
+    // Accuracy is shown separately and never added to / subtracted from it.
     const distance = distanceMeters(settings.latitude, settings.longitude, pos.coords.latitude, pos.coords.longitude);
     const accuracy = pos.coords.accuracy;
     const inside = distance <= settings.radius_m;
@@ -92,24 +99,47 @@ function useLocationState(geo, settings) {
     // Age of the fix when the phone delivered it: approximate / sleeping GPS returns minutes-old positions.
     const stale = (pos.receivedAt ?? pos.timestamp) - pos.timestamp > STALE_READING_MS;
     let key;
-    if (approximate) key = 'approximate'; // ±1 km or worse: the distance means nothing
-    else if (!accurate) key = distance - accuracy > settings.radius_m ? 'outside' : 'low-accuracy';
+    if (pos === verifiedPos) key = 'verified'; // the reading the server accepted for the last punch
+    else if (approximate) key = 'approximate'; // ±1 km or worse: the distance means nothing
+    else if (!accurate) key = geo.watching && geo.warmingUp ? 'improving' : 'low-accuracy';
     else if (stale) key = 'stale';
     else key = inside ? 'ready' : 'outside';
     return { key, distance, accuracy, inside, accurate, approximate, stale, band: accuracyBand(accuracy) };
-  }, [geo.support, geo.permission, geo.position, geo.error, geo.watching, settings]);
+  }, [geo.support, geo.permission, geo.position, geo.error, geo.watching, geo.warmingUp, settings, verifiedPos]);
 }
 
-const STALE_READING_MS = 60000;
-
 /** Which "how to fix" card applies to the current location state. */
-function helpIssueFor(loc, geo) {
-  if (loc.key === 'approximate') return 'approximate';
-  if (loc.key === 'stale') return 'cached';
-  if (loc.key === 'low-accuracy') return 'weak';
-  if (loc.key === 'denied') return 'denied';
-  if (loc.key === 'error' && geo.error?.code === 'POSITION_UNAVAILABLE') return 'off';
-  return null;
+function helpIssueFor(loc) {
+  const problem = ['denied', 'unavailable', 'unsupported', 'error', 'slow', 'approximate', 'low-accuracy'].includes(loc.key);
+  if (problem && PLATFORM.inApp) return 'inapp';
+  return { approximate: 'approximate', stale: 'cached', 'low-accuracy': 'weak', slow: 'weak', denied: 'denied', unavailable: 'off' }[loc.key] ?? null;
+}
+
+/**
+ * Checked before submitting, so a reading that cannot pass is never sent and
+ * the employee is asked for a fresh one instead. The server enforces the same
+ * rules (and the geofence) independently.
+ */
+function readingProblem(verified, settings) {
+  const code = readingVerdict(verified, { maxAccuracy: settings.max_accuracy_m, maxAgeS: settings.max_location_age_s });
+  if (!code) return null;
+  const acc = Math.round(verified.chosen?.accuracy ?? 0);
+  if (code === 'APPROXIMATE') {
+    return {
+      code, title: 'Precise location needed',
+      message: `Your phone shared only an approximate location (±${acc} m), so attendance cannot be verified. Turn on precise location for ${PLATFORM.browserName} — see “How to fix” under Live location — then try again.`,
+    };
+  }
+  if (code === 'WEAK_GPS') {
+    return {
+      code, title: 'GPS signal weak',
+      message: `GPS signal weak — best accuracy was ±${acc} m, but ±${settings.max_accuracy_m} m or better is needed. Move to an open area or near a window, wait a few seconds and tap Punch again.`,
+    };
+  }
+  return {
+    code, title: 'Location not fresh',
+    message: 'Your phone returned an old location instead of a fresh one. Turn on precise location, wait a few seconds and try again.',
+  };
 }
 
 /** Clearer reason for a rejected punch when we know what the phone actually sent. */
@@ -117,7 +147,7 @@ function punchFailureMessage(data, verified) {
   const code = data?.code;
   const acc = verified?.chosen?.accuracy;
   if (verified?.approximate && ['LOW_ACCURACY', 'OUTSIDE_RADIUS', 'STALE_LOCATION'].includes(code)) {
-    return `Your phone shared only an approximate location (±${Math.round(acc)} m), so your attendance cannot be verified. Turn on precise location for ${detectPlatform().browserName} — see “How to fix” under Live location — then try again.`;
+    return `Your phone shared only an approximate location (±${Math.round(acc)} m), so your attendance cannot be verified. Turn on precise location for ${PLATFORM.browserName} — see “How to fix” under Live location — then try again.`;
   }
   if (verified?.cached && code === 'STALE_LOCATION') {
     return 'Your phone returned an old location instead of a fresh one. Turn on precise location, wait a few seconds and try again.';
@@ -126,17 +156,56 @@ function punchFailureMessage(data, verified) {
 }
 
 const LOCATION_UI = {
-  ready: { tone: 'green', label: 'Inside office zone' },
-  'low-accuracy': { tone: 'amber', label: 'Weak GPS signal' },
-  approximate: { tone: 'red', label: 'Approximate location' },
+  requesting: { tone: 'blue', label: 'Requesting location permission…', busy: true },
+  locating: { tone: 'blue', label: 'Detecting GPS…', busy: true },
+  improving: { tone: 'blue', label: 'Improving GPS accuracy…', busy: true },
+  ready: { tone: 'green', label: 'Inside office radius' },
+  verified: { tone: 'green', label: 'Location verified' },
+  outside: { tone: 'red', label: 'Outside office radius' },
+  'low-accuracy': { tone: 'amber', label: 'GPS signal weak' },
+  slow: { tone: 'amber', label: 'GPS signal weak' },
+  approximate: { tone: 'red', label: 'Approximate location only' },
   stale: { tone: 'amber', label: 'Old location reading' },
-  outside: { tone: 'red', label: 'Outside office zone' },
-  locating: { tone: 'blue', label: 'Locating…' },
   idle: { tone: 'slate', label: 'Location off' },
-  denied: { tone: 'red', label: 'Permission denied' },
+  denied: { tone: 'red', label: 'Location permission denied' },
+  unavailable: { tone: 'red', label: 'Location unavailable' },
   unsupported: { tone: 'red', label: 'Location unavailable' },
   error: { tone: 'red', label: 'Location error' },
 };
+
+// Real steps of a punch's location check (driven by acquisition progress).
+const CHECK_LABELS = {
+  requesting: 'Requesting location permission…',
+  detecting: 'Detecting GPS…',
+  improving: 'Improving GPS accuracy…',
+  verifying: 'Verifying distance from office…',
+};
+
+function checkStep(check, permission) {
+  if (check.phase === 'verifying') return 'verifying';
+  if (!check.readingCount) return permission === 'prompt' ? 'requesting' : 'detecting';
+  return 'improving';
+}
+
+function CheckStatus({ check, settings, permission }) {
+  const best = check.best;
+  const band = best ? accuracyBand(best.accuracy) : null;
+  const distance = best && settings ? distanceMeters(settings.latitude, settings.longitude, best.latitude, best.longitude) : null;
+  const weak = best && best.accuracy > (settings?.max_accuracy_m ?? 50);
+  return (
+    <span role="status" aria-live="polite">
+      <b className="text-white">{CHECK_LABELS[checkStep(check, permission)]}</b>
+      {best && (
+        <span className="block tabular-nums">
+          GPS accuracy ±{Math.round(best.accuracy)} m ({band.label})
+          {!isApproximate(best.accuracy) && <> · {formatDistance(distance)} from office</>}
+          {' · '}{check.readingCount} {check.readingCount === 1 ? 'reading' : 'readings'}
+        </span>
+      )}
+      {weak && check.phase !== 'verifying' && <span className="block text-amber-200">Weak signal — move to an open area or near a window.</span>}
+    </span>
+  );
+}
 
 // ── Punch button ──────────────────────────────────────────────────────────
 const PUNCH_STYLES = {
@@ -145,7 +214,7 @@ const PUNCH_STYLES = {
   done: { label: 'Day complete', sub: 'See you tomorrow', grad: 'from-brand-400 via-brand-500 to-brand-600', ring: '#3fc3bf', glow: 'shadow-[0_20px_50px_-12px_rgb(43_176_174/0.7)]', icon: CheckCircle2 },
 };
 
-function PunchButton({ mode, loading, disabled, progress, onClick }) {
+function PunchButton({ mode, loading, disabled, progress, onClick, statusText }) {
   const s = PUNCH_STYLES[mode];
   const Icon = s.icon;
   const r = 94;
@@ -178,14 +247,14 @@ function PunchButton({ mode, loading, disabled, progress, onClick }) {
       >
         {loading ? <Loader2 className="size-10 animate-spin" /> : <Icon className="size-11" strokeWidth={1.75} />}
         <span className="mt-2 font-display text-xl font-extrabold tracking-tight">{loading ? 'Verifying…' : s.label}</span>
-        <span className="mt-0.5 text-[11px] font-medium text-white/85">{loading ? 'Checking your location' : s.sub}</span>
+        <span className="mt-0.5 text-[11px] font-medium text-white/85">{loading ? statusText || 'Checking your location' : s.sub}</span>
       </button>
     </div>
   );
 }
 
 // ── Cards ─────────────────────────────────────────────────────────────────
-function HeroCard({ record, settings, loc, punching, onPunch, lastResult, todayInfo, deviceGate, deviceVerified }) {
+function HeroCard({ record, settings, loc, punching, check, permission, onPunch, lastResult, todayInfo, deviceGate, deviceVerified }) {
   const now = useNow(30000);
   const punchedIn = Boolean(record?.punch_in_at);
   const punchedOut = Boolean(record?.punch_out_at);
@@ -197,15 +266,21 @@ function HeroCard({ record, settings, loc, punching, onPunch, lastResult, todayI
   const status = !punchedIn ? { label: 'Not punched in', tone: 'glass' } : !punchedOut ? { label: 'Working', tone: 'glass' } : { label: 'Completed', tone: 'glass' };
 
   let helper;
-  if (mode === 'done') helper = <>Attendance for today is complete. Total working time: <b className="text-white">{formatDuration(record.work_minutes)}</b>.</>;
+  if (punching && check) helper = <CheckStatus check={check} settings={settings} permission={permission} />;
+  else if (mode === 'done') helper = <>Attendance for today is complete. Total working time: <b className="text-white">{formatDuration(record.work_minutes)}</b>.</>;
   else if (deviceGate) helper = deviceGate;
   else if (gpsBlocked) helper = 'Turn on location access to punch.';
-  else if (loc.key === 'ready') helper = <>You’re inside the office zone · <b className="text-white">{formatDistance(loc.distance)}</b> from office</>;
-  else if (loc.key === 'outside') helper = <>You’re <b className="text-white">{formatDistance(loc.distance)}</b> away. Move within {settings?.radius_m} m of the office.</>;
-  else if (loc.key === 'low-accuracy') helper = <>Weak GPS signal (±{Math.round(loc.accuracy)} m). Move near a window or step outside.</>;
+  else if (loc.key === 'ready') helper = <>You’re inside the office radius · <b className="text-white">{formatDistance(loc.distance)}</b> from office · ±{Math.round(loc.accuracy)} m</>;
+  else if (loc.key === 'verified') helper = <>Location verified · <b className="text-white">{formatDistance(loc.distance)}</b> from office · ±{Math.round(loc.accuracy)} m</>;
+  else if (loc.key === 'outside') helper = <>You’re <b className="text-white">{formatDistance(loc.distance)}</b> from the office. Attendance is allowed only within {settings?.radius_m} m.</>;
+  else if (loc.key === 'low-accuracy') helper = <>GPS signal weak (±{Math.round(loc.accuracy)} m). Move to an open area or near a window.</>;
+  else if (loc.key === 'improving') helper = <>Improving GPS accuracy… now ±{Math.round(loc.accuracy)} m. Hold on a few seconds.</>;
+  else if (loc.key === 'requesting') helper = 'Requesting location permission… Tap “Allow” when your browser asks.';
+  else if (loc.key === 'slow') helper = 'GPS signal weak — still searching. Move to an open area or near a window.';
+  else if (loc.key === 'unavailable') helper = 'Location unavailable. Turn on Location / GPS on your phone, then try again.';
   else if (loc.key === 'approximate') helper = <>Your phone is sharing only an <b className="text-white">approximate location</b> (±{Math.round(loc.accuracy)} m). Turn on precise location — see steps below.</>;
   else if (loc.key === 'stale') helper = 'Your phone returned an old location. Tap Refresh to get a fresh one.';
-  else if (loc.key === 'locating') helper = 'Getting your location…';
+  else if (loc.key === 'locating') helper = 'Detecting GPS…';
   else helper = 'Allow location access to punch.';
 
   return (
@@ -219,7 +294,14 @@ function HeroCard({ record, settings, loc, punching, onPunch, lastResult, todayI
       </div>
 
       <div className="relative my-6 sm:my-8">
-        <PunchButton mode={mode} loading={Boolean(punching)} disabled={gpsBlocked} progress={punchedIn ? worked / shiftMinutes : 0} onClick={() => onPunch(mode)} />
+        <PunchButton
+          mode={mode}
+          loading={Boolean(punching)}
+          disabled={gpsBlocked}
+          progress={punchedIn ? worked / shiftMinutes : 0}
+          onClick={() => onPunch(mode)}
+          statusText={check ? CHECK_LABELS[checkStep(check, permission)] : null}
+        />
       </div>
 
       <p className="relative mx-auto max-w-sm text-center text-[13px] leading-relaxed text-navy-200">{helper}</p>
@@ -269,16 +351,17 @@ const BAND_TEXT = { green: 'text-emerald-600', amber: 'text-amber-600', red: 'te
 function LocationCard({ geo, settings, loc }) {
   const ui = LOCATION_UI[loc.key];
   const pos = geo.position;
-  const blocked = loc.key === 'denied' || loc.key === 'unsupported' || loc.key === 'error';
-  const helpIssue = helpIssueFor(loc, geo);
+  const blocked = ['denied', 'unsupported', 'unavailable', 'error'].includes(loc.key);
+  const helpIssue = helpIssueFor(loc);
+  const radius = settings?.radius_m ?? 300;
 
   return (
     <Card>
       <CardHeader
         title="Live location"
-        subtitle={`${settings?.office_name ?? 'Office'} · ${settings?.radius_m ?? 100} m zone`}
+        subtitle={`${settings?.office_name ?? 'Office'} · ${radius} m radius`}
         icon={Navigation}
-        actions={<Badge tone={ui.tone} dot pulse={loc.key === 'ready' || loc.key === 'locating'}>{ui.label}</Badge>}
+        actions={<Badge tone={ui.tone} dot pulse={ui.busy || loc.key === 'ready'}>{ui.label}</Badge>}
       />
       <div className="flex items-center gap-4 p-4 sm:gap-5 sm:p-5">
         <GeofenceRadar office={settings} position={pos} radius={settings?.radius_m ?? 100} maxAccuracy={settings?.max_accuracy_m ?? 50} size={112} compact />
@@ -299,8 +382,14 @@ function LocationCard({ geo, settings, loc }) {
                 <span className="mx-1.5 text-slate-300">•</span>
                 <ReadingAge timestamp={pos?.timestamp} />
               </p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Office radius <b className="font-semibold text-slate-700">{radius} m</b>
+                {!geo.watching && (
+                  <span className="text-slate-400"> · {loc.key === 'verified' ? 'verified at punch, tracking stopped' : 'tracking stopped'}</span>
+                )}
+              </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Button variant="soft" size="xs" icon={RefreshCw} onClick={geo.start}>Refresh</Button>
+                <Button variant="soft" size="xs" icon={RefreshCw} onClick={geo.start}>{geo.watching ? 'Refresh' : 'Check again'}</Button>
                 <a
                   href={mapsUrl(pos.coords.latitude, pos.coords.longitude)}
                   target="_blank"
@@ -313,13 +402,26 @@ function LocationCard({ geo, settings, loc }) {
             </>
           ) : loc.key === 'idle' ? (
             <>
-              <p className="text-sm text-slate-600">We need your location to confirm you are at the office.</p>
-              <Button size="sm" icon={LocateFixed} onClick={geo.start} className="mt-3">Allow location</Button>
+              <p className="text-sm text-slate-600">We need your location to confirm you are within {radius} m of the office.</p>
+              <Button size="sm" icon={LocateFixed} onClick={geo.start} className="mt-3">Turn on location</Button>
             </>
-          ) : loc.key === 'locating' ? (
-            <p className="flex items-center gap-2 text-sm text-slate-600">
-              <Loader2 className="size-4 animate-spin text-brand-500" /> Getting a GPS fix…
-            </p>
+          ) : loc.key === 'requesting' || loc.key === 'locating' ? (
+            <div role="status">
+              <p className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                <Loader2 className="size-4 animate-spin text-brand-500" /> {ui.label}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                {loc.key === 'requesting' ? 'Tap “Allow” when your browser asks for your location.' : 'Waiting for the first GPS fix from your phone.'}
+              </p>
+            </div>
+          ) : loc.key === 'slow' ? (
+            <div role="status">
+              <p className="flex items-center gap-2 text-sm font-medium text-amber-700">
+                <Loader2 className="size-4 animate-spin text-amber-500" /> Still searching for GPS…
+              </p>
+              <p className="mt-1 text-xs text-slate-500">This is taking longer than usual. Move to an open area or near a window.</p>
+              <Button variant="soft" size="xs" icon={RefreshCw} onClick={geo.start} className="mt-3">Try again</Button>
+            </div>
           ) : (
             <p className="text-sm font-medium text-rose-600">Location is not available.</p>
           )}
@@ -336,8 +438,11 @@ function LocationCard({ geo, settings, loc }) {
             {geo.error?.message || 'Location permission is blocked. Allow location for this site in your browser settings, then reload.'}
           </Alert>
           {helpIssue && <LocationHelp issue={helpIssue} />}
-          {loc.key !== 'unsupported' && (
+          {loc.key === 'denied' && (
             <Button variant="secondary" size="sm" icon={RefreshCw} onClick={() => window.location.reload()}>Reload page</Button>
+          )}
+          {(loc.key === 'unavailable' || loc.key === 'error') && (
+            <Button variant="secondary" size="sm" icon={RefreshCw} onClick={geo.start}>Try again</Button>
           )}
         </div>
       )}
@@ -391,8 +496,6 @@ export default function EmployeeDashboard() {
   const { employee } = useAuth();
   const { settings, holidays, todayKey, offsetMs } = useOffice();
   const toast = useToast();
-  const geo = useGeolocation();
-  const loc = useLocationState(geo, settings);
 
   const today = todayKey();
   const monthKey = today.slice(0, 7);
@@ -403,6 +506,8 @@ export default function EmployeeDashboard() {
   const [punching, setPunching] = useState(null);
   const [lastResult, setLastResult] = useState(null);
   const [confirmOut, setConfirmOut] = useState(false);
+  const [check, setCheck] = useState(null); // live progress of a punch's location check
+  const [verifiedPos, setVerifiedPos] = useState(null); // reading accepted by the server
 
   const load = useCallback(async () => {
     const { start, end } = monthRange(monthKey);
@@ -434,6 +539,10 @@ export default function EmployeeDashboard() {
   }, [reload]);
 
   const todayRecord = records.find((r) => r.attendance_date === today) ?? null;
+
+  // Live tracking runs while a punch is still due today and ends once the day is complete.
+  const geo = useGeolocation({ autoStart: status !== 'error' && !todayRecord?.punch_out_at });
+  const loc = useLocationState(geo, settings, verifiedPos);
 
   // ── Registered-device verification ───────────────────────────────────
   const device = useDeviceStatus();
@@ -506,15 +615,33 @@ export default function EmployeeDashboard() {
       }
     }
 
-    // 2) Location: several fresh high-accuracy readings, best one submitted.
-    //    The server (record_punch) still re-checks accuracy, age and distance.
+    // 2) Location: a brand-new set of high-accuracy readings for this punch (the
+    //    live reading is not reused); the most reliable one is submitted. The
+    //    server (record_punch) re-checks accuracy, age and the geofence itself.
     let verified = null;
     let clientError = null;
     let resultCode = null;
+    let recorded = false;
+    geo.stop(); // the punch's own acquisition takes over from live tracking
+    setCheck({ phase: 'detecting', readingCount: 0, best: null });
     try {
       const maxAccuracy = settings?.max_accuracy_m ?? 50;
       const target = Math.max(10, Math.min(25, maxAccuracy / 2));
-      verified = await geo.acquire({ targetAccuracy: target, maxAccuracy, maxWaitMs: 15000 });
+      verified = await geo.acquire({
+        targetAccuracy: target,
+        maxAccuracy,
+        maxWaitMs: 30000,
+        office: settings ? { latitude: settings.latitude, longitude: settings.longitude } : null,
+        onProgress: setCheck,
+      });
+      const problem = readingProblem(verified, settings);
+      if (problem) {
+        resultCode = `CLIENT_${problem.code}`;
+        setLastResult({ ok: false, code: problem.code, message: problem.message });
+        toast.error(problem.message, { title: problem.title });
+        return;
+      }
+      setCheck((c) => ({ ...c, phase: 'verifying' }));
       const pos = verified.position;
       const args = {
         p_action: action,
@@ -531,6 +658,8 @@ export default function EmployeeDashboard() {
       resultCode = data?.code ?? null;
       setLastResult(data?.ok ? data : { ...data, message: punchFailureMessage(data, verified) });
       if (data?.ok) {
+        recorded = true;
+        setVerifiedPos(pos);
         const row = data.attendance;
         setRecords((list) => [row, ...list.filter((r) => r.id !== row.id && r.attendance_date !== row.attendance_date)]);
         toast.success(
@@ -552,6 +681,10 @@ export default function EmployeeDashboard() {
       toast.error(message, { title: 'Could not punch' });
     } finally {
       setPunching(null);
+      setCheck(null);
+      // Tracking stops once attendance is recorded; otherwise live tracking resumes
+      // so the employee can watch the signal improve before trying again.
+      if (!recorded && clientError?.code !== 'PERMISSION_DENIED') geo.start();
       // Temporary admin GPS diagnostics (never affects the punch result).
       try {
         const permission = verified ? 'granted' : clientError?.code === 'PERMISSION_DENIED' ? 'denied' : geo.permission;
@@ -620,6 +753,8 @@ export default function EmployeeDashboard() {
             settings={settings}
             loc={loc}
             punching={punching}
+            check={check}
+            permission={geo.permission}
             onPunch={onPunch}
             lastResult={lastResult}
             todayInfo={todayInfo}

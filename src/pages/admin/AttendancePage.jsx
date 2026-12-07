@@ -11,9 +11,9 @@ import { Alert, EmptyState, ErrorState, InlineLoader, PageLoader } from '../../c
 import { Avatar, EmployeeCell, MobileList, PageHeader, SegmentedControl, TableWrap } from '../../components/ui/Layout';
 import { MonthPicker } from '../../components/attendance/MonthPicker';
 import { DateBlock, DayStatusBadges, SourceTag } from '../../components/attendance/StatusBadges';
+import { PunchLocation, PunchLocations } from '../../components/attendance/PunchLocation';
 import { AttendanceEditModal, DeleteAttendanceModal } from '../../components/admin/AttendanceModals';
 import { dayStatus, holidayMapOf, joinDateKey } from '../../lib/attendance';
-import { formatDistance } from '../../lib/geo';
 import { errorMessage } from '../../lib/errors';
 import { addDays, dateKeysBetween, formatDateKey, formatDuration, formatTime, monthLabel, monthRange, weekdayShort } from '../../lib/time';
 
@@ -252,7 +252,7 @@ export default function AttendancePage() {
                     <th>Punch In</th>
                     <th>Punch Out</th>
                     <th>Hours</th>
-                    <th>GPS (in / out)</th>
+                    <th>GPS location (in / out)</th>
                     <th>Status</th>
                     <th className="text-right">Actions</th>
                   </tr>
@@ -268,9 +268,7 @@ export default function AttendancePage() {
                       <td className="font-medium tabular-nums">{r.record ? <>{formatTime(r.record.punch_in_at)}<SourceTag source={r.record.punch_in_source} /></> : '—'}</td>
                       <td className="font-medium tabular-nums">{r.record?.punch_out_at ? <>{formatTime(r.record.punch_out_at)}<SourceTag source={r.record.punch_out_source} /></> : '—'}</td>
                       <td className="font-semibold text-navy-950 tabular-nums">{r.record?.work_minutes != null ? formatDuration(r.record.work_minutes) : '—'}</td>
-                      <td className="text-xs text-slate-500 tabular-nums">
-                        {r.record ? `${formatDistance(r.record.punch_in_distance_m)} / ${formatDistance(r.record.punch_out_distance_m)}` : '—'}
-                      </td>
+                      <td><PunchLocations record={r.record} /></td>
                       <td><DayStatusBadges day={r} /></td>
                       <td className="text-right">{rowActions(r)}</td>
                     </tr>
@@ -304,6 +302,12 @@ export default function AttendancePage() {
                     )}
                     {rowActions(r, true)}
                   </div>
+                  {r.record?.punch_in_at && (
+                    <div className="mt-2 space-y-1 px-1">
+                      <PunchLocation label="In" record={r.record} side="in" />
+                      <PunchLocation label="Out" record={r.record} side="out" />
+                    </div>
+                  )}
                 </li>
               ))}
             </MobileList>

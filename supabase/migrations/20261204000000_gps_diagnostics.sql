@@ -12,6 +12,10 @@
 --   from the submitted reading; client-sent distances are kept only for
 --   comparison and never trusted.
 -- * Rows older than 30 days are pruned automatically.
+-- * Also adds a server-side spoofing indicator to every punch attempt
+--   (LOW_PRECISION_COORDINATES: coordinates rounded to <= 5 decimals, which a
+--   phone GPS never produces — typical of hand-typed / manipulated requests or
+--   IP / Wi-Fi based computer locations). Flag only; it never blocks a punch.
 -- * Safe to run more than once. Rollback: ../rollback/20261204000000_gps_diagnostics_rollback.sql
 -- =============================================================================
 
@@ -45,6 +49,7 @@ create table if not exists public.gps_diagnostics (
   unstable           boolean,
   spread_m           double precision,
   quality            text,
+  flags              text[] not null default '{}', -- heuristic spoofing indicators (client + server)
   elapsed_ms         integer,
   permission         text,
   platform           text,
@@ -56,6 +61,7 @@ create table if not exists public.gps_diagnostics (
   user_agent         text,               -- server: request header
   ip_address         text                -- server: request header
 );
+alter table public.gps_diagnostics add column if not exists flags text[] not null default '{}';
 create index if not exists gps_diagnostics_time_idx on public.gps_diagnostics (server_time desc);
 create index if not exists gps_diagnostics_employee_time_idx on public.gps_diagnostics (employee_id, server_time desc);
 
@@ -87,6 +93,20 @@ as $$
   select case when jsonb_typeof(p -> k) = 'string' then left(nullif(btrim(p ->> k), ''), n) end;
 $$;
 
+-- True when both coordinates have at most 5 decimal places (~1 m). Browser GPS
+-- readings carry many more digits; rounded values come from typed / scripted
+-- requests or coarse IP / Wi-Fi positioning.
+create or replace function public.coords_low_precision(p_lat double precision, p_lng double precision)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select p_lat is not null and p_lng is not null
+     and round(p_lat::numeric, 5) = p_lat::numeric
+     and round(p_lng::numeric, 5) = p_lng::numeric;
+$$;
+
 create or replace function public.log_gps_diagnostics(p_payload jsonb)
 returns jsonb
 language plpgsql
@@ -108,6 +128,7 @@ declare
   v_headers  jsonb;
   v_id       bigint;
   v_recent   integer;
+  v_flags    text[] := '{}';
 begin
   if v_uid is null then
     return jsonb_build_object('ok', false, 'code', 'NOT_AUTHENTICATED');
@@ -164,6 +185,16 @@ begin
     else 'INSIDE'
   end;
 
+  -- Client-side heuristics (whitelisted format, at most 10) + server-side check.
+  if jsonb_typeof(p_payload -> 'flags') = 'array' and jsonb_array_length(p_payload -> 'flags') <= 10 then
+    select coalesce(array_agg(distinct f order by f), '{}') into v_flags
+      from jsonb_array_elements_text(p_payload -> 'flags') as t(f)
+     where f ~ '^[a-z_]{1,40}$';
+  end if;
+  if v_lat is not null and public.coords_low_precision(v_lat, v_lng) then
+    v_flags := array(select distinct unnest(v_flags || 'low_precision_coordinates'::text) order by 1);
+  end if;
+
   v_code := p_payload ->> 'result_code';
   if v_code is null or v_code !~ '^[A-Z0-9_]{1,40}$' then
     v_code := null;
@@ -180,7 +211,7 @@ begin
     latitude, longitude, accuracy_m, captured_at, reading_age_s,
     office_latitude, office_longitude, radius_m, max_accuracy_m, distance_m, geofence_check,
     client_distance_m, reading_count, fresh_count, good_count, approximate, cached, unstable, spread_m,
-    quality, elapsed_ms, permission, platform, os, browser, error, readings, client, user_agent, ip_address
+    quality, flags, elapsed_ms, permission, platform, os, browser, error, readings, client, user_agent, ip_address
   ) values (
     v_emp_id, v_uid,
     case when p_payload ->> 'action' in ('in', 'out') then p_payload ->> 'action' end,
@@ -196,6 +227,7 @@ begin
     public.gps_diag_bool(p_payload, 'unstable'),
     public.gps_diag_num(p_payload, 'spread_m'),
     public.gps_diag_text(p_payload, 'quality', 20),
+    v_flags,
     greatest(least(public.gps_diag_num(p_payload, 'elapsed_ms'), 600000), 0)::integer,
     public.gps_diag_text(p_payload, 'permission', 20),
     public.gps_diag_text(p_payload, 'platform', 80),
@@ -218,6 +250,29 @@ end;
 $$;
 
 -- -----------------------------------------------------------------------------
+-- Extra spoofing indicator on every punch attempt (record_punch is unchanged:
+-- this trigger only appends a flag to the attempt log row it writes).
+-- -----------------------------------------------------------------------------
+create or replace function public.tg_location_logs_precision_flag()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if public.coords_low_precision(new.latitude, new.longitude)
+     and not ('LOW_PRECISION_COORDINATES' = any (coalesce(new.flags, '{}'))) then
+    new.flags := coalesce(new.flags, '{}') || 'LOW_PRECISION_COORDINATES'::text;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists location_logs_precision_flag on public.attendance_location_logs;
+create trigger location_logs_precision_flag
+  before insert on public.attendance_location_logs
+  for each row execute function public.tg_location_logs_precision_flag();
+
+-- -----------------------------------------------------------------------------
 -- Privileges + RLS: only the function writes; only active admins read.
 -- -----------------------------------------------------------------------------
 revoke all on table public.gps_diagnostics from public, anon, authenticated;
@@ -234,5 +289,7 @@ create policy gps_diagnostics_select_admin on public.gps_diagnostics
 revoke all on function public.gps_diag_num(jsonb, text) from public, anon, authenticated;
 revoke all on function public.gps_diag_bool(jsonb, text) from public, anon, authenticated;
 revoke all on function public.gps_diag_text(jsonb, text, integer) from public, anon, authenticated;
+revoke all on function public.coords_low_precision(double precision, double precision) from public, anon, authenticated;
+revoke all on function public.tg_location_logs_precision_flag() from public, anon, authenticated;
 revoke all on function public.log_gps_diagnostics(jsonb) from public, anon;
 grant execute on function public.log_gps_diagnostics(jsonb) to authenticated;

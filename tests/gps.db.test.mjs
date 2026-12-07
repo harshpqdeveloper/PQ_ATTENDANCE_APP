@@ -44,12 +44,27 @@ const EMP1 = '11111111-1111-1111-1111-111111111111';
 const ADMIN = '33333333-3333-3333-3333-333333333333';
 const STRANGER = '44444444-4444-4444-4444-444444444444';
 const OLAT = 19.1232245, OLNG = 72.8764886;
+// Field-test employees for the geofence scenarios (50 / 200 / 299 / 301 / 1000 m).
+const FIELD = [50, 200, 299, 301, 1000].map((d, i) => ({ d, uid: `5555555${i}-5555-5555-5555-555555555555`, code: `F${d}` }));
+
+/** Exact point `d` metres from the office on bearing `deg` (spherical destination formula). */
+function offset(d, deg = 0) {
+  const R = 6371008.8, δ = d / R, θ = (deg * Math.PI) / 180;
+  const φ1 = (OLAT * Math.PI) / 180, λ1 = (OLNG * Math.PI) / 180;
+  const φ2 = Math.asin(Math.sin(φ1) * Math.cos(δ) + Math.cos(φ1) * Math.sin(δ) * Math.cos(θ));
+  const λ2 = λ1 + Math.atan2(Math.sin(θ) * Math.sin(δ) * Math.cos(φ1), Math.cos(δ) - Math.sin(φ1) * Math.sin(φ2));
+  return { lat: (φ2 * 180) / Math.PI, lng: (λ2 * 180) / Math.PI };
+}
 await db.exec(`
   insert into auth.users values ('${EMP1}','e001@x.local'),('${ADMIN}','admin@x.com'),('${STRANGER}','s@x.com');
   insert into public.employees (user_id, employee_code, full_name) values ('${EMP1}','E001','Asha Patil');
   insert into public.admin_users (user_id, full_name, email) values ('${ADMIN}','Head Admin','admin@x.com');
   update public.office_settings set radius_m = 300, max_accuracy_m = 50, max_location_age_s = 120 where id = 1;
 `);
+for (const f of FIELD) {
+  await db.query('insert into auth.users values ($1, $2)', [f.uid, `${f.code}@x.local`]);
+  await db.query('insert into public.employees (user_id, employee_code, full_name) values ($1, $2, $3)', [f.uid, f.code, `Field ${f.d}`]);
+}
 
 const as = async (uid, sql, params = []) => {
   await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${uid ?? ''}', false); select set_config('request.headers', '{"user-agent":"TestUA/1.0","x-forwarded-for":"203.0.113.9, 10.0.0.1"}', false);`);
@@ -133,6 +148,48 @@ ok(!far.ok && far.code === 'LOW_ACCURACY', 'record_punch still rejects ±2000 m 
 const punch = (await as(EMP1, 'select public.record_punch($1, $2, $3, $4, now()) as r', ['in', OLAT + 0.0018, OLNG, 12])).rows[0].r;
 ok(punch.ok && punch.code === 'SUCCESS', 'record_punch still works (200 m inside 300 m)', punch);
 
+console.log('\nServer-side geofence (backend validates independently)');
+const punchAt = async (uid, action, p, acc) =>
+  (await as(uid, 'select public.record_punch($1, $2, $3, $4, now()) as r', [action, p.lat, p.lng, acc])).rows[0].r;
+for (const f of FIELD) {
+  const r = await punchAt(f.uid, 'in', offset(f.d, 135), 9.7);
+  const inside = f.d <= 300;
+  ok(r.ok === inside && r.code === (inside ? 'SUCCESS' : 'OUTSIDE_RADIUS') && Math.abs(r.distance_m - f.d) <= 0.1,
+    `${f.d} m from office → ${inside ? 'Punch In allowed' : 'blocked (OUTSIDE_RADIUS)'}`, { code: r.code, distance: r.distance_m });
+}
+{
+  const f = FIELD[0];
+  const att = (await db.query('select a.* from public.attendance a join public.employees e on e.id = a.employee_id where e.employee_code = $1', [f.code])).rows[0];
+  const p = offset(f.d, 135);
+  ok(att && att.punch_in_latitude === p.lat && att.punch_in_longitude === p.lng && att.punch_in_accuracy_m === 9.7
+    && Math.abs(att.punch_in_distance_m - 50) <= 0.1 && att.punch_in_at && att.employee_id,
+    'stores latitude, longitude, accuracy, distance, timestamp and employee ID');
+  const dup = await punchAt(f.uid, 'in', p, 9.7);
+  ok(!dup.ok && dup.code === 'ALREADY_PUNCHED_IN', 'duplicate Punch In prevented');
+}
+{
+  // A hand-crafted request: rounded coordinates inside the zone.
+  const f = FIELD[3]; // was rejected at 301 m, so no punch today yet
+  const r = await punchAt(f.uid, 'in', { lat: 19.12322, lng: 72.87648 }, 10);
+  const lg = (await db.query('select flags from public.attendance_location_logs order by id desc limit 1')).rows[0];
+  ok(r.ok && lg.flags.includes('LOW_PRECISION_COORDINATES'), 'rounded (hand-typed) coordinates are flagged for admin review', { ok: r.ok, flags: lg.flags });
+  const r2 = await punchAt(FIELD[4].uid, 'in', offset(1000, 10), 9);
+  const lg2 = (await db.query('select flags from public.attendance_location_logs order by id desc limit 1')).rows[0];
+  ok(!r2.ok && !lg2.flags.includes('LOW_PRECISION_COORDINATES'), 'genuine full-precision GPS readings are not flagged', lg2.flags);
+}
+{
+  const r = await log(EMP1, {
+    action: 'in', latitude: 19.12322, longitude: 72.87648, accuracy_m: 5, captured_at: nowIso(),
+    flags: ['identical_readings', 'exact_office_coordinates', 'Bad Flag!', 'identical_readings'],
+  });
+  const row = (await db.query('select flags from public.gps_diagnostics where id = $1', [r.id])).rows[0];
+  ok(JSON.stringify(row.flags) === JSON.stringify(['exact_office_coordinates', 'identical_readings', 'low_precision_coordinates']),
+    'diagnostics keep valid client flags (deduplicated) + add the server-side flag', row.flags);
+  const r2 = await log(EMP1, { action: 'in', flags: Array.from({ length: 11 }, (_, i) => `f_${'x'.repeat(i)}`) });
+  const row2 = (await db.query('select flags from public.gps_diagnostics where id = $1', [r2.id])).rows[0];
+  ok(r2.ok && row2.flags.length === 0, 'more than 10 client flags are ignored');
+}
+
 console.log('\nRetention + rate limit');
 await db.exec(`insert into public.gps_diagnostics (user_id, server_time) values ('${EMP1}', now() - interval '31 days')`);
 await log(EMP1, { action: 'in' });
@@ -145,12 +202,16 @@ for (let i = 0; i < 70 && !limited; i++) {
 }
 ok(limited?.code === 'RATE_LIMITED', 'more than 60 logs in 10 minutes rate-limited', limited);
 
+const attendanceCount = (await db.query('select count(*)::int c from public.attendance')).rows[0].c;
 console.log('\nRollback');
 await db.exec(rollback);
-q = await db.query(`select to_regclass('public.gps_diagnostics') t, to_regprocedure('public.log_gps_diagnostics(jsonb)') f`);
-ok(q.rows[0].t === null && q.rows[0].f === null, 'rollback removes table + function');
+q = await db.query(`select to_regclass('public.gps_diagnostics') t, to_regprocedure('public.log_gps_diagnostics(jsonb)') f,
+  (select count(*)::int from pg_trigger where tgname = 'location_logs_precision_flag') trg`);
+ok(q.rows[0].t === null && q.rows[0].f === null && q.rows[0].trg === 0, 'rollback removes table, functions and trigger');
 q = await db.query('select count(*)::int c from public.attendance');
-ok(q.rows[0].c === 1, 'rollback leaves attendance intact');
+ok(q.rows[0].c === attendanceCount && attendanceCount > 0, 'rollback leaves attendance intact', { before: attendanceCount, after: q.rows[0].c });
+const after = await punchAt(FIELD[1].uid, 'out', offset(200, 10), 9);
+ok(after.code === 'PUNCH_OUT_TOO_SOON' || after.ok, 'record_punch still works after rollback', after.code);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
