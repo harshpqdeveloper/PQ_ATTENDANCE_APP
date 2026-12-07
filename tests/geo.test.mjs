@@ -4,8 +4,8 @@
 // permission denied, weak signal, slow first fix, and a replay of the real
 // "1–2 km away" case (Android Chrome with Approximate location).
 import {
-  acquireVerifiedPosition, accuracyBand, chooseReading, distanceMeters, GEO_REQUEST, isApproximate, readingsAgree,
-  readingVerdict, suspicionFlags,
+  acquireVerifiedPosition, accuracyBand, bestRecentReading, chooseReading, distanceMeters, GEO_REQUEST, isApproximate,
+  readingsAgree, readingVerdict, suspicionFlags,
 } from '../src/lib/geo.js';
 import { detectPlatform, locationHelp } from '../src/lib/locationHelp.js';
 
@@ -110,10 +110,10 @@ function fakeGeo(events) {
 }
 
 const at = (d, bearing = 0) => offset(d, bearing);
-// Production timings scaled down ~33x: 30 s → 900 ms, settle 4 s → 120 ms, retry 8 s → 240 ms, …
+// Production timings scaled down ~33x: 30 s → 900 ms, settle 3 s → 100 ms, precise wait 15 s → 500 ms, …
 const FAST = {
-  targetAccuracy: 20, maxAccuracy: 50, maxWaitMs: 900, settleMs: 120, minReadings: 2,
-  retryEveryMs: 240, approximateGiveUpMs: 300, unavailableGiveUpMs: 240, freshMaxAgeMs: 15000,
+  targetAccuracy: 20, maxAccuracy: 50, maxWaitMs: 900, settleMs: 100, preciseWaitMs: 500, minReadings: 2,
+  retryEveryMs: 170, approximateGiveUpMs: 300, unavailableGiveUpMs: 240, freshMaxAgeMs: 15000,
 };
 async function run(events, opts = {}) {
   const geo = fakeGeo(events);
@@ -164,6 +164,40 @@ console.log('\nScenario: real case replay (Android Chrome, Approximate location)
   // A genuine cold start: coarse cell fix first, GPS arrives later → must not give up early.
   const { r } = await run([{ at: 10, ...at(900), acc: 1500 }, { at: 450, ...at(100), acc: 14 }, { at: 500, ...at(101), acc: 12 }]);
   ok(r && r.chosen.accuracy === 12 && !r.approximate, 'fresh coarse fix followed by GPS: waits for GPS and uses it');
+}
+
+console.log('\nScenario: iPhone indoors — Wi-Fi estimate ~90 m off first, GPS fix later (field report)');
+{
+  // Field report (Varanasi, iPhone Safari): the page showed a point ~90 m from where the employee stood.
+  const truth = at(150, 30);
+  const wifi = at(150 + 90, 30); // Wi-Fi / cell estimate, ±35 m but 90 m off
+  const { r, ms } = await run([
+    { at: 20, ...wifi, acc: 35, via: 'both' },
+    { at: 60, ...wifi, acc: 35 },
+    { at: 330, ...at(152, 30), acc: 8 },
+    { at: 360, ...truth, acc: 5 },
+  ]);
+  const off = r && distanceMeters(truth.lat, truth.lng, r.position.coords.latitude, r.position.coords.longitude);
+  ok(r && r.chosen.accuracy <= 8 && off < 5, 'waits for the GPS fix instead of submitting the ±35 m Wi-Fi estimate', { acc: r?.chosen.accuracy, offM: off && Math.round(off), ms });
+  ok(ms < FAST.preciseWaitMs, 'finishes as soon as GPS fixes agree', ms);
+}
+{
+  const p = at(150, 30);
+  const { r, ms } = await run([{ at: 20, ...p, acc: 35, via: 'both' }, { at: 80, ...p, acc: 32 }]);
+  ok(r && r.chosen.accuracy === 32 && ms >= FAST.preciseWaitMs - 20 && ms < FAST.maxWaitMs,
+    'only Wi-Fi estimates (±32–35 m): waits ~15 s (scaled) for GPS, then uses the best one', { acc: r?.chosen.accuracy, ms });
+  ok(r && readingVerdict(r, { maxAccuracy: 50 }) === null, '…which the server rules still accept (within ±50 m)');
+}
+
+console.log('\nLive display: best recent reading');
+{
+  const rd = (acc, t, lat = 1) => ({ latitude: lat, longitude: 1, accuracy: acc, timestamp: t, receivedAt: t });
+  ok(bestRecentReading([]) === null, 'no readings → nothing shown');
+  const gps = rd(6, 1000, 1.0001), wifi = rd(40, 2000, 1.0009);
+  ok(bestRecentReading([gps, wifi]) === gps, 'a later ±40 m Wi-Fi estimate does not replace a ±6 m GPS fix');
+  const gps2 = rd(7, 3000, 1.0002);
+  ok(bestRecentReading([gps, wifi, gps2]) === gps2, 'a new fix of similar accuracy is shown (movement still visible)');
+  ok(bestRecentReading([rd(60, 1), rd(30, 2)]).accuracy === 30, 'improving readings: the better one is shown');
 }
 
 console.log('\nScenario: weak GPS signal');

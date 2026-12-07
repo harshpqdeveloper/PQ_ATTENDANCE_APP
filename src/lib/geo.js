@@ -163,6 +163,20 @@ export function chooseReading(readings, { maxAccuracy = 50, freshMaxAgeMs = FRES
   };
 }
 
+/**
+ * Picks the reading to display from the recent live readings: the most
+ * accurate one, unless the newest is about as accurate (then the newest, so
+ * movement still shows). Phones mix Wi-Fi estimates (±30–65 m, often tens of
+ * metres off) with GPS fixes (±5–15 m); showing only the latest would make the
+ * position jump to the rough estimate.
+ */
+export function bestRecentReading(recent) {
+  if (!recent.length) return null;
+  const newest = recent[recent.length - 1];
+  const best = recent.reduce((a, b) => (b.accuracy <= a.accuracy ? b : a));
+  return newest.accuracy <= best.accuracy * 1.25 + 3 ? newest : best;
+}
+
 /** Options for every location request: real GPS, never a cached position, 30 s per request. */
 export const GEO_REQUEST = Object.freeze({ enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
 
@@ -199,11 +213,14 @@ export function suspicionFlags(readings, { office = null, freshMaxAgeMs = FRESH_
  *   getCurrentPosition and watchPosition run together to get improving fixes;
  * - readings that arrive already old (OS cache, Android approximate location)
  *   are kept for diagnostics but not preferred;
- * - finishes early when `minReadings` fresh readings reach `targetAccuracy` and
- *   agree; after the first usable reading it waits at most `settleMs` for
- *   confirmation (a phone standing still may emit one fix only);
- * - while no reading is good enough it re-requests a fix every `retryEveryMs`
- *   (automatic retry for a weak signal), up to `maxWaitMs` in total;
+ * - aims for a real GPS fix (`targetAccuracy`, default ±20 m): finishes as soon
+ *   as `minReadings` precise readings agree, or `settleMs` after a single
+ *   precise reading (a phone standing still may emit one fix only);
+ * - phones first report a Wi-Fi / cell estimate (often ±30–65 m and tens of
+ *   metres off, especially indoors). Such a "usable" but imprecise reading is
+ *   accepted only if no precise fix arrives within `preciseWaitMs`;
+ * - while there is no precise reading it re-requests a fix every
+ *   `retryEveryMs` (automatic retry), up to `maxWaitMs` in total;
  * - stops early when the browser offers only an approximate location
  *   (`approximateGiveUpMs`) or location services stay unavailable
  *   (`unavailableGiveUpMs`) — waiting longer would not help;
@@ -218,8 +235,9 @@ export function acquireVerifiedPosition({
   maxAccuracy = 50,
   maxWaitMs = 30000,
   minReadings = 2,
-  settleMs = 4000,
-  retryEveryMs = 8000,
+  settleMs = 3000,
+  preciseWaitMs = 15000,
+  retryEveryMs = 5000,
   approximateGiveUpMs = 10000,
   unavailableGiveUpMs = 8000,
   freshMaxAgeMs = FRESH_MAX_AGE_MS,
@@ -291,6 +309,7 @@ export function acquireVerifiedPosition({
     };
 
     const hasUsable = () => readings.some((r) => isFresh(r, freshMaxAgeMs) && r.accuracy <= maxAccuracy);
+    const hasPrecise = () => readings.some((r) => isFresh(r, freshMaxAgeMs) && r.accuracy <= Math.min(targetAccuracy, maxAccuracy));
 
     // Android "Approximate location" / iPhone "Precise Location" off: only ±1 km+
     // readings that are stale or frozen. A precise fix will not come, so stop.
@@ -309,13 +328,15 @@ export function acquireVerifiedPosition({
       if (readings.length > 40) readings.shift();
 
       const usable = readings.filter((r) => isFresh(r, freshMaxAgeMs) && r.accuracy <= maxAccuracy);
-      if (usable.length && !settleTimer) settleTimer = setTimeout(finish, settleMs);
-
       const precise = usable.filter((r) => r.accuracy <= targetAccuracy);
       if (precise.length >= minReadings) {
         const [a, b] = precise.slice(-2);
         if (readingsAgree(a, b)) { finish(); return; }
       }
+      // One precise fix: wait briefly for a confirming one, then accept it.
+      if (precise.length && !settleTimer) settleTimer = setTimeout(finish, settleMs);
+      // Only Wi-Fi / cell estimates so far: keep waiting for GPS until preciseWaitMs.
+      if (!precise.length && usable.length && elapsed() >= preciseWaitMs) { finish(); return; }
       if (elapsed() >= approximateGiveUpMs && onlyApproximate()) { finish(); return; }
       report();
     };
@@ -334,11 +355,12 @@ export function acquireVerifiedPosition({
 
     timers.push(setTimeout(finish, maxWaitMs));
     timers.push(setTimeout(() => { if (!done && onlyApproximate()) finish(); }, approximateGiveUpMs));
+    timers.push(setTimeout(() => { if (!done && !hasPrecise() && hasUsable()) finish(); }, preciseWaitMs));
     timers.push(setInterval(() => {
       if (done) return;
       if (!readings.length && unavailableErrors >= 2 && elapsed() >= unavailableGiveUpMs) { finish(); return; }
-      // Automatic retry while the signal is weak: ask for a brand-new fix.
-      if (!hasUsable()) geolocation.getCurrentPosition(onPosition('retry'), onError, requestOptions);
+      // Automatic retry until there is a precise fix: ask for a brand-new one.
+      if (!hasPrecise()) geolocation.getCurrentPosition(onPosition('retry'), onError, requestOptions);
     }, retryEveryMs));
 
     // Optional extra reading (not used for punches, which always start fresh).

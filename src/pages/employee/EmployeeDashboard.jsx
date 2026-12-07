@@ -74,6 +74,8 @@ function ReadingAge({ timestamp }) {
 
 // ── Location state ────────────────────────────────────────────────────────
 const STALE_READING_MS = 60000;
+/** A real GPS fix; Wi-Fi / cell estimates are usually worse than this. */
+const PRECISE_M = 20;
 const PLATFORM = detectPlatform();
 
 function useLocationState(geo, settings, verifiedPos) {
@@ -102,6 +104,7 @@ function useLocationState(geo, settings, verifiedPos) {
     if (pos === verifiedPos) key = 'verified'; // the reading the server accepted for the last punch
     else if (approximate) key = 'approximate'; // ±1 km or worse: the distance means nothing
     else if (!accurate) key = geo.watching && geo.warmingUp ? 'improving' : 'low-accuracy';
+    else if (accuracy > PRECISE_M && geo.watching && geo.warmingUp) key = 'improving'; // waiting for a GPS fix
     else if (stale) key = 'stale';
     else key = inside ? 'ready' : 'outside';
     return { key, distance, accuracy, inside, accurate, approximate, stale, band: accuracyBand(accuracy) };
@@ -626,7 +629,7 @@ export default function EmployeeDashboard() {
     setCheck({ phase: 'detecting', readingCount: 0, best: null });
     try {
       const maxAccuracy = settings?.max_accuracy_m ?? 50;
-      const target = Math.max(10, Math.min(25, maxAccuracy / 2));
+      const target = Math.min(PRECISE_M, maxAccuracy); // wait for a real GPS fix, not a Wi-Fi estimate
       verified = await geo.acquire({
         targetAccuracy: target,
         maxAccuracy,
@@ -682,9 +685,10 @@ export default function EmployeeDashboard() {
     } finally {
       setPunching(null);
       setCheck(null);
-      // Tracking stops once attendance is recorded; otherwise live tracking resumes
-      // so the employee can watch the signal improve before trying again.
-      if (!recorded && clientError?.code !== 'PERMISSION_DENIED') geo.start();
+      // Live tracking resumes while a punch is still due (after Punch In, so the
+      // location is ready for Punch Out; after a failed attempt, to watch the
+      // signal improve). It stops for the day once Punch Out is recorded.
+      if (clientError?.code !== 'PERMISSION_DENIED' && !(recorded && action === 'out')) geo.start();
       // Temporary admin GPS diagnostics (never affects the punch result).
       try {
         const permission = verified ? 'granted' : clientError?.code === 'PERMISSION_DENIED' ? 'denied' : geo.permission;

@@ -38,11 +38,13 @@ function preciseSteps(p) {
     ];
   }
   if (p.os === 'ios') {
-    const entry = p.browser === 'safari' || p.browser === 'browser' ? 'Safari Websites' : appName(p);
+    const safari = p.browser === 'safari' || p.browser === 'browser';
+    const entry = safari ? 'Safari Websites' : appName(p);
     return [
       'Open Settings → Privacy & Security → Location Services and make sure it is ON.',
       `Tap "${entry}" and choose "While Using the App".`,
       'Turn ON "Precise Location".',
+      ...(safari ? ['In Safari, tap "aA" in the address bar → Website Settings → Location → Allow, so it does not ask again at Punch Out.'] : []),
       'Come back here and tap Refresh.',
     ];
   }
@@ -100,6 +102,10 @@ function weakSteps(p) {
   ];
   if (p.os === 'android') {
     steps.push('Turn off Battery saver, and make sure "Google Location Accuracy" is ON in Settings → Location → Location services.');
+  }
+  if (p.os === 'ios') {
+    const entry = p.browser === 'safari' || p.browser === 'browser' ? 'Safari Websites' : appName(p);
+    steps.push(`Check Settings → Privacy & Security → Location Services → ${entry} → "Precise Location" is ON, and Low Power Mode is off.`);
   }
   steps.push('Keep this page open for 10–20 seconds, then tap Refresh.');
   return steps;

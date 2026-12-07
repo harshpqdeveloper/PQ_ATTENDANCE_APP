@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  acquireVerifiedPosition, GEO_REQUEST, geoErrorFromPosition, geolocationSupport, positionFromSnapshot, snapshotPosition,
+  acquireVerifiedPosition, bestRecentReading, GEO_REQUEST, geoErrorFromPosition, geolocationSupport, positionFromSnapshot,
+  snapshotPosition,
 } from '../lib/geo';
 
 /** After this long without a precise fix, "improving accuracy" becomes "weak signal". */
 const WARM_UP_MS = 20000;
+/** Live display keeps the most accurate reading of this recent window. */
+const BEST_WINDOW_MS = 15000;
 
 /**
  * Live location tracking for the employee dashboard.
@@ -32,6 +35,7 @@ export function useGeolocation({ autoStart = true } = {}) {
   const wantedRef = useRef(false); // tracking requested (survives hide/show)
   const warmTimerRef = useRef(null);
   const autoStartedRef = useRef(false);
+  const recentRef = useRef([]); // recent live readings (BEST_WINDOW_MS)
 
   // Permission state (not available in every browser)
   useEffect(() => {
@@ -78,12 +82,17 @@ export function useGeolocation({ autoStart = true } = {}) {
     setError(null);
     setWatching(true);
     setWarmingUp(true);
+    recentRef.current = [];
     clearTimeout(warmTimerRef.current);
     warmTimerRef.current = setTimeout(() => setWarmingUp(false), WARM_UP_MS);
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         // Plain copy + arrival time, so an already-old (cached) fix can be recognised.
-        setPosition(positionFromSnapshot(snapshotPosition(pos, 'watch')));
+        const snap = snapshotPosition(pos, 'watch');
+        recentRef.current = [...recentRef.current.filter((r) => snap.receivedAt - r.receivedAt <= BEST_WINDOW_MS), snap];
+        const shown = bestRecentReading(recentRef.current);
+        setPosition((cur) => (cur && cur.timestamp === shown.timestamp && cur.coords.latitude === shown.latitude
+          && cur.coords.accuracy === shown.accuracy ? cur : positionFromSnapshot(shown)));
         setError(null);
         setPermission('granted');
       },
