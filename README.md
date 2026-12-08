@@ -416,27 +416,43 @@ The app works with or without the migration: until it is installed, the device f
 
 ## 13. Task Management & Time Tracking
 
-Employees keep a task list (**My Tasks**); admins monitor every task on **Admin → Task Management**.
+Employees submit tasks on **My Tasks**; admins approve them, set deadlines and monitor everything on **Admin → Task Management**.
 
 ### How it works
-- **Lineup → Ongoing → Completed.** A Lineup task counts no time. **Start task** stores `started_at`, **Complete task** stores `completed_at` and `duration_seconds`. All three timestamps come from the database clock (`now()`), never from the phone.
-- The live timer is "server-synchronised now − `started_at`", so it keeps running correctly after a refresh, on another device, or after logging out, until the task is completed.
-- **One Ongoing task per employee**, enforced by a unique database index (no duplicate timers, even with parallel requests). Starting a second task shows "Complete your current task first".
-- Lineup tasks can be edited or deleted. Started and completed tasks are permanent history: a trigger blocks deleting them and editing completed tasks.
-- All times are displayed in IST.
+- **Workflow:** employee creates a task → **Pending approval** → admin sets a **deadline** (required) and approves → the task becomes **Ongoing** if the employee has fewer than 3 ongoing tasks, otherwise **Line Up** → employee completes it → the next Line Up task starts automatically. Admins can also **reject** a task (with an optional reason).
+- **Maximum 3 ongoing tasks per employee**, enforced in the database by a trigger plus a per-employee lock (`pg_advisory_xact_lock`). Two admins approving at the same moment cannot push anyone above 3; the second approval waits and goes to Line Up.
+- **Line Up order:** priority (high → medium → low), then nearest deadline, then approval time. When an ongoing task is completed, the next one is promoted in the same transaction.
+- **Deadlines are set only by admins** (date picker, end of day IST). Employees can see the deadline and a countdown but cannot set or change it. Admins can change a deadline or priority later; the old and new values and the reason are kept in the task history.
+- **Overdue** = an Ongoing or Line Up task whose deadline has passed. It is shown in red and stays Ongoing. Nothing is completed automatically.
+- Employees can edit or withdraw a task only while it is **Pending approval**. Approved, completed and rejected tasks are permanent history and cannot be deleted.
+- Admins can add a comment or instruction to any task; the employee sees the latest one on the task card.
+- `started_at`, `completed_at` and `duration_seconds` come from the database clock (`now()`), never from the phone. All times are IST.
+- **Notifications:** the **Task Management** menu item shows the number of pending tasks; a new submission shows a toast (and an optional desktop notification) to admins. Employees get a toast when their task is approved, rejected, promoted from Line Up, or its deadline changes.
 
-### Database (`supabase/migrations/20261208000000_task_management.sql`)
-- Table `employee_tasks` (RLS: employees read their own tasks, admins read all; no direct writes).
-- Functions `task_create`, `task_start`, `task_complete`, `task_update`, `task_delete`. The employee is taken from the session (`auth.uid()`), never from the request.
-- Reporting `task_overview` (summary cards) and `task_daily_summary` (per-employee daily history); both respect RLS.
-- `employee_tasks` is added to the realtime publication, so the admin page updates live (with a 30-second poll as a fallback).
+### Database
+- `supabase/migrations/20261208000000_task_management.sql`: table `employee_tasks` and the original functions.
+- `supabase/migrations/20261210000000_task_approval_workflow.sql`: the approval workflow on top of it.
+  - New columns on `employee_tasks`: `priority`, `deadline`, `admin_note`, `approved_at`/`approved_by`, `rejected_at`/`rejected_by`. Statuses: `pending`, `lineup`, `ongoing`, `completed`, `rejected`.
+  - New table `employee_task_events`: full history (submitted, approved, rejected, deadline/priority changes, comments, started, completed) with timestamps and who did it. Read-only for users.
+  - Employee functions: `task_create`, `task_update`, `task_delete` (pending only), `task_complete`.
+  - Admin functions: `task_admin_approve`, `task_admin_reject`, `task_admin_update`, `task_admin_comment`.
+  - Reporting: `task_overview`, `task_employee_stats`, `task_daily_summary` (all respect RLS).
+  - **Existing tasks are kept** (same IDs): Ongoing and Completed tasks stay as they are (without a deadline until an admin sets one); old Lineup tasks become Pending approval so an admin can set their deadline.
 
 ### Deploy
-1. Run `supabase/migrations/20261208000000_task_management.sql` in the Supabase SQL Editor (safe to re-run; it does not touch attendance or GPS).
-2. Deploy the frontend. Until the migration is installed, both task pages show a "not set up yet" message and the rest of the app works as before.
+1. Run `supabase/migrations/20261210000000_task_approval_workflow.sql` in the Supabase SQL Editor (it needs `20261208000000_task_management.sql`; safe to re-run; attendance, GPS and devices are not touched).
+2. Then deploy the frontend. If the frontend is deployed first, the task pages show "The task approval update is not installed yet"; the rest of the app works as before.
+
+### Tests
+```bash
+npm run test:tasks        # unit tests + the full workflow against the real migrations (PGlite)
+npm run test:tasks:race   # real PostgreSQL: parallel approvals never exceed 3 ongoing
+```
+`test:tasks:race` needs the `pg` and `embedded-postgres` packages (not installed by default). Point `PQ_PG_MODULES` at a folder that has them, otherwise the test prints SKIPPED.
 
 ### Rollback
-Run `supabase/rollback/20261208000000_task_management_rollback.sql`. **This deletes all task history.** Attendance is not affected.
+- Workflow only: run `supabase/rollback/20261210000000_task_approval_workflow_rollback.sql`, then redeploy the previous frontend. It first copies everything into `employee_tasks_backup_20261210` and `employee_task_events_backup_20261210`, then restores the one-ongoing-task version (extra ongoing tasks go back to Lineup, rejected tasks are removed from the live table).
+- Whole module: `supabase/rollback/20261208000000_task_management_rollback.sql`. **This deletes all task history.** Attendance is not affected.
 
 ---
 

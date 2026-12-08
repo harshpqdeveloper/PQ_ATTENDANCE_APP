@@ -32,7 +32,7 @@ function useSignOut(portal) {
 }
 
 // ── Desktop sidebar ─────────────────────────────────────────────────────────
-function Sidebar({ items, portal }) {
+function Sidebar({ items, portal, badges }) {
   const { pathname } = useLocation();
   const identity = useIdentity(portal);
   const handleSignOut = useSignOut(portal);
@@ -76,6 +76,7 @@ function Sidebar({ items, portal }) {
                   >
                     <Icon className={`size-[18px] ${active ? 'text-white' : 'text-slate-500 group-hover:text-brand-300'}`} />
                     {item.label}
+                    <NavBadge count={badges?.[item.to]} label={item.badgeLabel} />
                   </NavLink>
                 );
               })}
@@ -103,6 +104,20 @@ function Sidebar({ items, portal }) {
         </div>
       </div>
     </aside>
+  );
+}
+
+/** Small count bubble next to a navigation item (e.g. tasks waiting for approval). */
+function NavBadge({ count, label = 'waiting', className = '' }) {
+  if (!count) return null;
+  return (
+    <span
+      className={`ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 py-0.5 text-center text-[11px] leading-none font-bold text-navy-950 tabular-nums ${className}`}
+      title={`${count} ${label}`}
+      aria-label={`${count} ${label}`}
+    >
+      {count > 99 ? '99+' : count}
+    </span>
   );
 }
 
@@ -176,11 +191,12 @@ function UserMenu({ portal }) {
 }
 
 // ── Mobile bottom navigation ────────────────────────────────────────────────
-function BottomNav({ items, portal, onMore }) {
+function BottomNav({ items, portal, onMore, badges }) {
   const { pathname } = useLocation();
   const primary = items.filter((i) => i.mobile);
   const hasMore = portal === 'admin';
   const moreActive = hasMore && !primary.some((i) => isActivePath(i, pathname));
+  const moreBadge = items.filter((i) => !i.mobile).some((i) => badges?.[i.to] > 0);
 
   const tab = (active, Icon, label) => (
     <>
@@ -203,8 +219,9 @@ function BottomNav({ items, portal, onMore }) {
           </NavLink>
         ))}
         {hasMore && (
-          <button type="button" onClick={onMore} className="flex flex-1 flex-col items-center gap-1 py-0.5" aria-label="More options">
+          <button type="button" onClick={onMore} className="relative flex flex-1 flex-col items-center gap-1 py-0.5" aria-label={moreBadge ? 'More options (items need attention)' : 'More options'}>
             {tab(moreActive, MoreHorizontal, 'More')}
+            {moreBadge && <span className="absolute top-0 right-[calc(50%-1.5rem)] size-2.5 rounded-full bg-amber-400 ring-2 ring-navy-950" />}
           </button>
         )}
       </div>
@@ -212,7 +229,7 @@ function BottomNav({ items, portal, onMore }) {
   );
 }
 
-function MoreSheet({ open, onClose, items, portal }) {
+function MoreSheet({ open, onClose, items, portal, badges }) {
   const { pathname } = useLocation();
   const identity = useIdentity(portal);
   const handleSignOut = useSignOut(portal);
@@ -238,12 +255,13 @@ function MoreSheet({ open, onClose, items, portal }) {
                   key={item.to}
                   to={item.to}
                   onClick={onClose}
-                  className={`flex flex-col items-center gap-2 rounded-2xl p-3 text-center text-xs font-semibold ring-1 transition ${
+                  className={`relative flex flex-col items-center gap-2 rounded-2xl p-3 text-center text-xs font-semibold ring-1 transition ${
                     active ? 'bg-navy-900 text-white ring-navy-900' : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50'
                   }`}
                 >
                   <Icon className={`size-5 ${active ? 'text-brand-300' : 'text-brand-600'}`} />
                   {item.label}
+                  <NavBadge count={badges?.[item.to]} label={item.badgeLabel} className="absolute top-1.5 right-1.5 ml-0" />
                 </NavLink>
               );
             })}
@@ -258,7 +276,7 @@ function MoreSheet({ open, onClose, items, portal }) {
 }
 
 // ── Shell ───────────────────────────────────────────────────────────────────
-export function AppShell({ items, portal, title }) {
+export function AppShell({ items, portal, title, badges }) {
   const location = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
   const current = items.find((i) => isActivePath(i, location.pathname));
@@ -275,7 +293,7 @@ export function AppShell({ items, portal, title }) {
 
   return (
     <div className="min-h-dvh bg-canvas">
-      <Sidebar items={items} portal={portal} />
+      <Sidebar items={items} portal={portal} badges={badges} />
 
       <div className="lg:pl-[272px]">
         <header className="sticky top-0 z-30 border-b border-slate-300/50 bg-canvas/85 pt-safe backdrop-blur-xl">
@@ -303,8 +321,8 @@ export function AppShell({ items, portal, title }) {
         </main>
       </div>
 
-      <BottomNav items={items} portal={portal} onMore={() => setMoreOpen(true)} />
-      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} items={items} portal={portal} />
+      <BottomNav items={items} portal={portal} onMore={() => setMoreOpen(true)} badges={badges} />
+      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} items={items} portal={portal} badges={badges} />
     </div>
   );
 }

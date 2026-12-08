@@ -8,6 +8,7 @@ import { OfficeProvider, useOffice } from './context/OfficeContext';
 import { ToastProvider } from './context/ToastContext';
 import { RequireRole } from './components/RequireRole';
 import { AppShell } from './components/layout/AppShell';
+import { usePendingTaskAlerts } from './hooks/useTaskAlerts';
 import { ErrorState, FullScreenLoader, PageLoader } from './components/ui/Feedback';
 import EmployeeLogin from './pages/auth/EmployeeLogin';
 import AdminLogin from './pages/auth/AdminLogin';
@@ -43,7 +44,7 @@ const ADMIN_NAV = [
   { to: '/admin', label: 'Dashboard', mobileLabel: 'Home', icon: LayoutDashboard, end: true, group: 'Overview', mobile: true },
   { to: '/admin/employees', label: 'Employees', mobileLabel: 'Staff', icon: Users, group: 'Management', mobile: true },
   { to: '/admin/attendance', label: 'Attendance', icon: ClipboardList, group: 'Management', mobile: true },
-  { to: '/admin/tasks', label: 'Task Management', icon: ListChecks, group: 'Management' },
+  { to: '/admin/tasks', label: 'Task Management', icon: ListChecks, group: 'Management', badgeLabel: 'tasks waiting for approval' },
   { to: '/admin/devices', label: 'Devices', icon: Smartphone, group: 'Management' },
   { to: '/admin/device-network', label: 'Device & Network', icon: Network, group: 'Management' },
   { to: '/admin/offices', label: 'Offices', icon: Building2, group: 'Management' },
@@ -68,12 +69,19 @@ function OfficeGate({ children }) {
   return children;
 }
 
+/** Shell + live navigation badges (admin: tasks waiting for approval). */
+function PortalShell({ role, items, title }) {
+  const { pending } = usePendingTaskAlerts({ enabled: role === 'admin' });
+  const badges = role === 'admin' ? { '/admin/tasks': pending } : undefined;
+  return <AppShell items={items} portal={role} title={title} badges={badges} />;
+}
+
 function Portal({ role, items, title }) {
   return (
     <RequireRole role={role}>
       <OfficeProvider>
         <OfficeGate>
-          <AppShell items={items} portal={role} title={title} />
+          <PortalShell role={role} items={items} title={title} />
         </OfficeGate>
       </OfficeProvider>
     </RequireRole>

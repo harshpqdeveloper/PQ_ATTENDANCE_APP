@@ -18,6 +18,7 @@
     "test:device": "node tests/device.db.test.mjs && node tests/device.api.test.mjs",
     "test:gps": "node tests/geo.test.mjs && node tests/gps.db.test.mjs",
     "test:tasks": "node tests/tasks.test.mjs && node tests/tasks.db.test.mjs",
+    "test:tasks:race": "node tests/tasks.concurrency.test.mjs",
     "test:desktop": "node tests/desktop.e2e.test.mjs"
   },
   "dependencies": {
