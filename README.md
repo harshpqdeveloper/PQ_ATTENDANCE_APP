@@ -412,3 +412,30 @@ The app works with or without the migration: until it is installed, the device f
 ---
 
 © M. Suresh Jewellery Pvt. Ltd. All times are in India Standard Time (Asia/Kolkata).
+
+---
+
+## 13. Task Management & Time Tracking
+
+Employees keep a task list (**My Tasks**); admins monitor every task on **Admin → Task Management**.
+
+### How it works
+- **Lineup → Ongoing → Completed.** A Lineup task counts no time. **Start task** stores `started_at`, **Complete task** stores `completed_at` and `duration_seconds`. All three timestamps come from the database clock (`now()`), never from the phone.
+- The live timer is "server-synchronised now − `started_at`", so it keeps running correctly after a refresh, on another device, or after logging out, until the task is completed.
+- **One Ongoing task per employee**, enforced by a unique database index (no duplicate timers, even with parallel requests). Starting a second task shows "Complete your current task first".
+- Lineup tasks can be edited or deleted. Started and completed tasks are permanent history: a trigger blocks deleting them and editing completed tasks.
+- All times are displayed in IST.
+
+### Database (`supabase/migrations/20261208000000_task_management.sql`)
+- Table `employee_tasks` (RLS: employees read their own tasks, admins read all; no direct writes).
+- Functions `task_create`, `task_start`, `task_complete`, `task_update`, `task_delete`. The employee is taken from the session (`auth.uid()`), never from the request.
+- Reporting `task_overview` (summary cards) and `task_daily_summary` (per-employee daily history); both respect RLS.
+- `employee_tasks` is added to the realtime publication, so the admin page updates live (with a 30-second poll as a fallback).
+
+### Deploy
+1. Run `supabase/migrations/20261208000000_task_management.sql` in the Supabase SQL Editor (safe to re-run; it does not touch attendance or GPS).
+2. Deploy the frontend. Until the migration is installed, both task pages show a "not set up yet" message and the rest of the app works as before.
+
+### Rollback
+Run `supabase/rollback/20261208000000_task_management_rollback.sql`. **This deletes all task history.** Attendance is not affected.
+

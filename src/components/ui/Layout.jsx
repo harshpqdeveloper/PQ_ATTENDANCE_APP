@@ -18,6 +18,8 @@ const STAT_TONES = {
   amber: 'bg-amber-50 text-amber-600 ring-amber-100',
   red: 'bg-rose-50 text-rose-600 ring-rose-100',
   violet: 'bg-violet-50 text-violet-600 ring-violet-100',
+  sky: 'bg-blue-50 text-blue-600 ring-blue-100',
+  slate: 'bg-slate-100 text-slate-500 ring-slate-200',
 };
 
 export function StatCard({ label, value, hint, icon: Icon, tone = 'blue', onClick, active = false }) {
