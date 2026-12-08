@@ -22,7 +22,7 @@ const STAT_TONES = {
   slate: 'bg-slate-100 text-slate-500 ring-slate-200',
 };
 
-export function StatCard({ label, value, hint, icon: Icon, tone = 'blue', onClick, active = false }) {
+export function StatCard({ label, value, hint, icon: Icon, tone = 'blue', onClick, active = false, wrapLabel = false }) {
   const Comp = onClick ? 'button' : 'div';
   return (
     <Comp
@@ -33,7 +33,7 @@ export function StatCard({ label, value, hint, icon: Icon, tone = 'blue', onClic
       } ${onClick ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-lift' : ''}`}
     >
       <div className="flex items-center justify-between gap-2">
-        <p className="truncate text-[12px] font-semibold text-slate-500">{label}</p>
+        <p className={`text-[12px] font-semibold text-slate-500 ${wrapLabel ? 'line-clamp-2 leading-snug' : 'truncate'}`}>{label}</p>
         {Icon && (
           <span className={`flex size-8 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset sm:size-9 ${STAT_TONES[tone] ?? STAT_TONES.blue}`}>
             <Icon className="size-4 sm:size-[18px]" />

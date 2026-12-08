@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ExternalLink, FileSpreadsheet, MapPin, MapPinned, ShieldAlert } from 'lucide-react';
+import { ExternalLink, FileSpreadsheet, MapPin, MapPinned, Monitor, ShieldAlert } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useOffice } from '../../context/OfficeContext';
 import { useToast } from '../../context/ToastContext';
@@ -161,6 +161,10 @@ export default function LocationLogsPage() {
                           <a href={mapsUrl(l.latitude, l.longitude)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-brand-600 hover:underline">
                             {l.latitude.toFixed(6)}, {l.longitude.toFixed(6)} <ExternalLink className="size-3" />
                           </a>
+                        ) : l.method === 'desktop' ? (
+                          <span className="inline-flex items-center gap-1 font-sans font-semibold text-slate-600" title="Office desktop punch: registered device + office network verified; GPS not used">
+                            <Monitor className="size-3.5 text-brand-600" /> Office desktop
+                          </span>
                         ) : '—'}
                       </td>
                       <td>{(l.flags ?? []).length ? <Flags flags={l.flags} /> : <span className="text-slate-300">—</span>}</td>
@@ -190,8 +194,17 @@ export default function LocationLogsPage() {
                     <Badge tone={l.accepted ? 'green' : 'red'} dot>{RESULT_LABELS[l.result_code] ?? l.result_code}</Badge>
                   </div>
                   <div className="mt-3 grid grid-cols-3 gap-3 rounded-xl bg-slate-50 px-3 py-2.5 ring-1 ring-slate-200/60">
-                    <Meta label="Distance">{formatDistance(l.distance_m)}</Meta>
-                    <Meta label="Accuracy">{l.accuracy_m != null ? `±${Math.round(l.accuracy_m)} m` : '—'}</Meta>
+                    {l.method === 'desktop' ? (
+                      <>
+                        <Meta label="Method">Office desktop</Meta>
+                        <Meta label="Network IP"><span className="font-mono text-xs">{l.ip_address || '—'}</span></Meta>
+                      </>
+                    ) : (
+                      <>
+                        <Meta label="Distance">{formatDistance(l.distance_m)}</Meta>
+                        <Meta label="Accuracy">{l.accuracy_m != null ? `±${Math.round(l.accuracy_m)} m` : '—'}</Meta>
+                      </>
+                    )}
                     <Meta label="Device">{shortUA(l.user_agent).split(' · ')[1] ?? '—'}</Meta>
                   </div>
                   {(l.flags ?? []).length > 0 && <div className="mt-2.5"><Flags flags={l.flags} /></div>}

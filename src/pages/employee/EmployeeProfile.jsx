@@ -72,7 +72,7 @@ export default function EmployeeProfile() {
         </ul>
       </Card>
 
-      <DeviceStatusCard device={device} onRegister={() => setRegisterOpen(true)} />
+      <DeviceStatusCard device={device} onRegister={() => setRegisterOpen(true)} desktop={employee.attendance_mode === 'desktop'} />
 
       {settings && (
         <Card>
@@ -99,6 +99,7 @@ export default function EmployeeProfile() {
       <RegisterDeviceModal
         open={registerOpen}
         replacement={Boolean(device.pendingGrant)}
+        desktop={employee.attendance_mode === 'desktop'}
         onClose={() => setRegisterOpen(false)}
         onRegistered={() => {
           setRegisterOpen(false);

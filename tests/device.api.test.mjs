@@ -68,7 +68,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname.startsWith('/rest/v1/rpc/')) {
     const fn = rpcs[url.pathname.slice(13)];
-    return fn ? send(200, fn(body)) : send(404, { message: 'no rpc' });
+    return fn ? send(200, fn(body)) : send(404, { code: 'PGRST202', message: 'Could not find the function in the schema cache' }); // as PostgREST does before a migration is installed
   }
   const table = { '/rest/v1/employees': employees, '/rest/v1/employee_device_bindings': db.bindings }[url.pathname];
   if (table && req.method === 'GET') {

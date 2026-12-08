@@ -12,12 +12,13 @@
     "build": "vite build",
     "preview": "vite preview",
     "create-admin": "node scripts/create-admin.mjs",
-    "test": "node tests/db.test.mjs && node tests/api.test.mjs && node tests/device.db.test.mjs && node tests/device.api.test.mjs && node tests/geo.test.mjs && node tests/gps.db.test.mjs && node tests/tasks.test.mjs && node tests/tasks.db.test.mjs",
+    "test": "node tests/db.test.mjs && node tests/api.test.mjs && node tests/device.db.test.mjs && node tests/device.api.test.mjs && node tests/geo.test.mjs && node tests/gps.db.test.mjs && node tests/tasks.test.mjs && node tests/tasks.db.test.mjs && node tests/desktop.e2e.test.mjs",
     "test:db": "node tests/db.test.mjs",
     "test:api": "node tests/api.test.mjs",
     "test:device": "node tests/device.db.test.mjs && node tests/device.api.test.mjs",
     "test:gps": "node tests/geo.test.mjs && node tests/gps.db.test.mjs",
-    "test:tasks": "node tests/tasks.test.mjs && node tests/tasks.db.test.mjs"
+    "test:tasks": "node tests/tasks.test.mjs && node tests/tasks.db.test.mjs",
+    "test:desktop": "node tests/desktop.e2e.test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",

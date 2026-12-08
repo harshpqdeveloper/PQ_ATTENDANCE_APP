@@ -22,6 +22,13 @@ export function DayStatusBadges({ day, compact = false }) {
 }
 
 export function SourceTag({ source }) {
+  if (source === 'desktop') {
+    return (
+      <span className="ml-1.5 rounded-md bg-brand-50 px-1.5 py-0.5 align-middle text-[9px] font-bold tracking-wider text-brand-700 uppercase ring-1 ring-brand-200" title="Office desktop: registered device + office network verified">
+        Desktop
+      </span>
+    );
+  }
   if (source !== 'admin') return null;
   return (
     <span className="ml-1.5 rounded-md bg-violet-50 px-1.5 py-0.5 align-middle text-[9px] font-bold tracking-wider text-violet-600 uppercase ring-1 ring-violet-200">

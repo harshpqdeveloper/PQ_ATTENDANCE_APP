@@ -7,7 +7,7 @@ import { describeDevice } from '../../shared/device.js';
 export { describeDevice };
 
 /** Checks what this browser/device can do. */
-export async function deviceSupport() {
+export async function deviceSupport({ desktop = false } = {}) {
   if (typeof window === 'undefined' || !window.isSecureContext) {
     return { ok: false, reason: 'Device verification needs a secure (https://) connection.' };
   }
@@ -19,6 +19,12 @@ export async function deviceSupport() {
     platform = await platformAuthenticatorIsAvailable();
   } catch {
     platform = false;
+  }
+  if (!platform && desktop) {
+    return {
+      ok: false,
+      reason: 'Windows Hello is not set up on this computer. Open Settings → Accounts → Sign-in options, set up a Windows Hello PIN (or fingerprint / face), then try again in Microsoft Edge or Google Chrome.',
+    };
   }
   if (!platform) {
     return {

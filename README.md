@@ -21,6 +21,9 @@ Employees punch in and out from their phone browser only when they are within **
 9. [GPS geofencing: how it works and its limits](#9-gps-geofencing-how-it-works-and-its-limits)
 10. [Tests](#10-tests)
 11. [Troubleshooting](#11-troubleshooting)
+12. [One Employee = One Registered Device](#12-one-employee--one-registered-device)
+13. [Task Management & Time Tracking](#13-task-management--time-tracking)
+14. [Multi-office desktop attendance](#14-multi-office-desktop-attendance)
 
 ---
 
@@ -411,10 +414,6 @@ The app works with or without the migration: until it is installed, the device f
 
 ---
 
-© M. Suresh Jewellery Pvt. Ltd. All times are in India Standard Time (Asia/Kolkata).
-
----
-
 ## 13. Task Management & Time Tracking
 
 Employees keep a task list (**My Tasks**); admins monitor every task on **Admin → Task Management**.
@@ -439,3 +438,127 @@ Employees keep a task list (**My Tasks**); admins monitor every task on **Admin 
 ### Rollback
 Run `supabase/rollback/20261208000000_task_management_rollback.sql`. **This deletes all task history.** Attendance is not affected.
 
+---
+
+## 14. Multi-office desktop attendance
+
+Staff who work at a desk can punch from their **registered Windows office desktop** instead of their phone. GPS is not used for them. A desktop punch is accepted only when **both** of these are true:
+
+1. the request is signed by the employee's registered desktop passkey (Windows Hello), and
+2. the server sees the request coming from a static public IP of **the employee's own office**.
+
+Mobile GPS attendance and the geofence are unchanged for everyone else.
+
+### How it works
+- **Offices** (Admin → Offices): each office has one or more static public IPs. An entry can be a single IPv4 address, an IPv4 range down to /24, or an IPv6 prefix down to /48 (at most 20 per office). Ranges cannot overlap between offices, and private/LAN addresses (192.168.x.x, 10.x.x.x, …) are rejected. IPs are stored in the database and are visible to administrators only; they are never sent to employees.
+- **Assignment** (Admin → Device & Network → click the employee's office): office and attendance mode, either *Mobile GPS* or *Office desktop*. Only administrators can change it: a database trigger blocks every other path, and every change is written to the audit log.
+- **Desktop registration:** the employee signs in on the office PC, connected to the office network, and clicks **Register this desktop**. The server requires all of the following:
+  - the employee is in desktop mode;
+  - their office has an IP configured, and the request comes from that office's network;
+  - the passkey is a Windows Hello (platform) passkey;
+  - the passkey is **not synced** (`backup_eligible = false`).
+- **Every desktop punch** (`POST /api/desktop/punch`) is checked on the server in this order:
+  1. the account is active and in desktop mode;
+  2. an office is assigned, the office is active and it has an IP configured;
+  3. a device is registered, active and a desktop, and it is the same passkey;
+  4. the Windows Hello signature, user verification and signature counter are valid;
+  5. the server knows the client IP, and the IP belongs to an office;
+  6. that network and its office are active;
+  7. the network belongs to the employee's **own** office;
+  8. the normal attendance rules pass (already punched in, too-soon punch out, …).
+- **Logging:** every attempt is logged, accepted or rejected, with the method, IP, assigned office, detected office, device and result code. Rejected network and device attempts appear as **Unauthorized punch attempts** on Admin → Device & Network and Admin → Location logs.
+- **GPS is blocked for desktop users:** `record_punch` rejects GPS punches from desktop-mode employees (`DESKTOP_MODE_REQUIRED`). A phone on the office Wi-Fi therefore cannot be used instead of the desktop.
+
+### How the server gets the client IP (spoofing)
+The IP comes from `api/_lib/clientIp.js`:
+- **On Vercel**, it is read from `x-vercel-forwarded-for`, then `x-real-ip`, then the last entry of `x-forwarded-for`. Vercel's edge sets these headers to the real connecting IP and overwrites any value sent by the client.
+- **Anywhere else**, only the TCP socket address is used and all forwarding headers are ignored.
+- An IP sent by the browser (in the body, the query or a custom header) is never used.
+- **Do not put another proxy or CDN in front of Vercel**, for example Cloudflare with the proxy ("orange cloud") turned on. Vercel would then see the proxy's IP:
+  - every desktop punch would fail;
+  - **Use my current network** would suggest the proxy's IP. Never add that IP to an office.
+
+  If a proxy is unavoidable, change `clientIp.js` to trust only that proxy's header, and only from the proxy's own IP ranges.
+
+### Setup checklist
+1. **SQL:** in the Supabase SQL Editor, run all of `supabase/migrations/20261209000000_multi_office_desktop.sql`. Open the file and copy everything. Do this **before** deploying. It is safe to run again. If you ever re-run an *older* migration (device binding or GPS) after this one, run this one again afterwards, because it recreates `record_punch` and `device_register_binding`.
+2. **Deploy** to Vercel as usual. No new environment variables are needed.
+3. **Static IPs:** every office needs a **static** public IP from its internet provider. Ask for "static IP": a dynamic IP changes and locks staff out. If the office uses IPv6, add the prefix the ISP assigned (usually a /64 or /56). If an office has two internet lines, add both.
+4. **Offices:** Admin → Offices → **Add office**. The easiest way to add the IP is to open Admin → Offices **on a computer at that office** and click **Use my current network**.
+5. **Employees:** Admin → Device & Network → click the employee's office → choose the office and **Office desktop**. If the employee already registered a phone, tick **Allow registering the office desktop now**. From then on the phone no longer works for attendance.
+6. **Desktops:** each employee signs in on their office PC (on the office network) → **Register this desktop** → Windows Hello prompt. When asked where to save the passkey, choose **Windows Hello / this Windows device**. Do not choose a phone, a security key, or Google Password Manager: synced passkeys are rejected.
+7. **Check:** the employee dashboard shows **Office verification: Verified**, and Admin → Device & Network shows the employee as **Ready**.
+8. **Spoofing test after every deployment**, run from outside the office:
+   ```bash
+   curl -s https://<your-app>.vercel.app/api/desktop/status \
+     -H "X-Forwarded-For: 203.0.113.10" -H "X-Real-IP: 203.0.113.10" -H "X-Vercel-Forwarded-For: 203.0.113.10"
+   ```
+   The `ip` in the response must be **your real IP**, not 203.0.113.10.
+
+### Windows PC requirements
+- Windows 10 or 11 with **Windows Hello** set up: Settings → Accounts → Sign-in options. A PIN is enough; fingerprint or face also work.
+- TPM 2.0 is recommended. All Windows 11 PCs have it, and Windows Hello then keeps the private key in the TPM.
+- A current version of Microsoft Edge or Google Chrome.
+- **One Windows account per employee.** Windows Hello checks whoever unlocks the Windows account, not the employee. On a shared Windows account, anyone who knows the Windows PIN *and* the employee's app password could punch for them.
+- No software, browser extension or certificate has to be installed. The app is a website, and HTTPS is provided by Vercel. If an organisation's IT policy disables Windows Hello, it must be enabled for these PCs. Without it, the app explains the requirement and never skips verification.
+
+### What this proves, and what it doesn't (please read)
+- **Strong:**
+  - The private key is created by Windows Hello and cannot be copied off the PC (with a TPM).
+  - Cookies, localStorage, browser fingerprints and user-agent strings are **not** used as proof of identity, so copying them achieves nothing.
+  - IPs reported by the browser are ignored.
+- **Not cryptographically proven:**
+  - Browsers do not give ordinary websites hardware attestation, so registration uses attestation `none`. The server therefore cannot *prove* that the key is in a TPM, or that the device is a desktop rather than a laptop.
+  - What it does enforce: a platform authenticator, a non-synced passkey, and a user-agent check that rejects iPhone, iPad and Android. A determined user could fake the user-agent check.
+  - If laptops must be excluded, control which computers employees can sign in on.
+- **The network check means "the request came through the office internet connection".** Anything that leaves through the office IP passes it, for example a laptop on the office Wi-Fi, or a VPN that routes a home connection through the office.
+  - Phones on the office Wi-Fi share that IP, but the device check stops them.
+  - Keep the office Wi-Fi password private, and do not route remote VPN users out through the office IP.
+- **ISP changes:** when an office's IP changes, desktop punches there fail with "unauthorized network" until an administrator updates the IP. Mobile GPS staff are not affected.
+- **New or reinstalled PC:** Admin → Devices → **Approve new device**. The employee then registers the new desktop from the office network within 72 hours.
+
+### Local development
+Off Vercel, the server sees `127.0.0.1` / `::1`, which is not an office IP. To test the desktop flow locally:
+1. Add `DEV_SIMULATED_CLIENT_IP=203.0.113.10` to `.env.local` and restart `npm run dev`. Every request is then treated as coming from that IP.
+2. Add that IP to an office.
+
+This variable is ignored on Vercel and when `NODE_ENV=production`.
+
+### Database (`supabase/migrations/20261209000000_multi_office_desktop.sql`)
+| Object | Purpose |
+|---|---|
+| `offices`, `office_networks` | Office locations and their static IPs (`cidr`). An exclusion constraint makes overlapping active networks impossible. RLS: admins see everything; an employee can read only their own office row, and never any network. |
+| `employees.office_id`, `employees.attendance_mode` | The assignment. A trigger allows changes only through `admin_set_employee_office`. |
+| `employee_device_bindings.device_class`, `registered_ip`, `registered_office_id` | Whether a passkey is an office desktop, and where it was registered |
+| `attendance.punch_in/out_office_id`, `…_ip`, `…_device_id`; source `desktop` | Audit trail for each punch. Desktop punches store no coordinates. |
+| `attendance_location_logs.method`, `assigned_office_id`, `verified_office_id` | Every attempt and its result |
+| `desktop_status`, `record_desktop_punch`, `desktop_registration_check`, `desktop_ip_lookup` | Server-only (service role). They cannot be called from the browser. |
+| `admin_save_office`, `admin_add_office_network`, `admin_set_office_network_active`, `admin_delete_office_network`, `admin_set_employee_office`, `admin_device_network_overview` | Admin functions. Each change is written to the audit log. |
+
+### API
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/desktop/status` | The signed-in employee's verification status: office, device, network and the IP the server sees. With `?scope=admin`, it returns the administrator's current IP and which office it belongs to. |
+| `POST /api/desktop/punch` | Verifies the Windows Hello signature and records the desktop punch |
+| `POST /api/device/register-options`, `/register-verify` | The same endpoints phones use. For desktop-mode employees they also require the office network and a non-synced platform passkey. |
+
+### Tests
+`npm run test:desktop` runs 100 checks. It installs all migrations in PGlite, applying this one twice to prove it is safe to re-run. It then calls the real `/api` handlers through a small PostgREST stand-in. It covers:
+- a successful punch and a duplicate punch;
+- wrong office (with the exact message);
+- an unauthorized network;
+- an inactive network and an inactive office;
+- unregistered, mismatched and forged devices;
+- GPS still working for mobile staff;
+- IP spoofing through the body, custom headers and `X-Forwarded-For`;
+- rollback and reinstall.
+
+### Rollback
+Run `supabase/rollback/20261209000000_multi_office_desktop_rollback.sql`, then redeploy the previous frontend.
+- It removes offices, networks and assignments, and restores the previous `device_register_binding`. Every employee goes back to GPS attendance.
+- Attendance rows and logs are kept, including desktop punches.
+- An employee who registered a desktop needs **Approve new device** on Admin → Devices to register a phone again.
+
+---
+
+© M. Suresh Jewellery Pvt. Ltd. All times are in India Standard Time (Asia/Kolkata).

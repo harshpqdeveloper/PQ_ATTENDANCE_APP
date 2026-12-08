@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Building2, CalendarHeart, ClipboardList, ScrollText, Smartphone, UserRound } from 'lucide-react';
+import { ArrowRight, Building2, CalendarHeart, ClipboardList, Network, ScrollText, Smartphone, UserRound } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useOffice } from '../../context/OfficeContext';
 import { useEmployees } from '../../hooks/useEmployees';
@@ -10,15 +10,17 @@ import { Alert, EmptyState, ErrorState, InlineLoader } from '../../components/ui
 import { PageHeader } from '../../components/ui/Layout';
 import { addDays, formatDateKey, formatDateTime, formatDuration, formatTime, istDateKey } from '../../lib/time';
 
-const ACTION_TONES = { create: 'green', update: 'blue', delete: 'red', activate: 'green', deactivate: 'red', password_reset: 'amber', register: 'green', block: 'red', unblock: 'green', revoke: 'red', approve_replacement: 'blue', cancel_grant: 'amber' };
+const ACTION_TONES = { create: 'green', update: 'blue', delete: 'red', activate: 'green', deactivate: 'red', password_reset: 'amber', register: 'green', block: 'red', unblock: 'green', revoke: 'red', approve_replacement: 'blue', cancel_grant: 'amber', assign_office: 'violet' };
 const ENTITY = {
   attendance: { label: 'Attendance', icon: ClipboardList, cls: 'bg-brand-50 text-brand-600 ring-brand-100' },
   employee: { label: 'Employee', icon: UserRound, cls: 'bg-violet-50 text-violet-600 ring-violet-100' },
   office_settings: { label: 'Office settings', icon: Building2, cls: 'bg-amber-50 text-amber-600 ring-amber-100' },
   holiday: { label: 'Holiday', icon: CalendarHeart, cls: 'bg-emerald-50 text-emerald-600 ring-emerald-100' },
   device: { label: 'Device', icon: Smartphone, cls: 'bg-sky-50 text-sky-600 ring-sky-100' },
+  office: { label: 'Office', icon: Building2, cls: 'bg-teal-50 text-teal-600 ring-teal-100' },
+  office_network: { label: 'Office network', icon: Network, cls: 'bg-indigo-50 text-indigo-600 ring-indigo-100' },
 };
-const IGNORED_KEYS = new Set(['updated_at', 'created_at', 'id', 'corrected_at', 'corrected_by', 'correction_reason', 'is_corrected', 'updated_by', 'user_id', 'employee_id', 'created_by']);
+const IGNORED_KEYS = new Set(['updated_at', 'created_at', 'id', 'corrected_at', 'corrected_by', 'correction_reason', 'is_corrected', 'updated_by', 'user_id', 'employee_id', 'created_by', 'office_id', 'registered_office_id']);
 const LABELS = {
   punch_in_at: 'Punch In', punch_out_at: 'Punch Out', work_minutes: 'Working time', is_late: 'Late', remarks: 'Remarks',
   punch_in_source: 'In source', punch_out_source: 'Out source', full_name: 'Name', employee_code: 'Employee ID', is_active: 'Active',
@@ -26,6 +28,7 @@ const LABELS = {
   longitude: 'Longitude', work_start_time: 'Work start', work_end_time: 'Work end', late_grace_minutes: 'Grace (min)',
   weekly_off_days: 'Weekly offs', holiday_date: 'Date', name: 'Name', date_of_joining: 'Joined', office_name: 'Office name',
   company_name: 'Company name', status: 'Status', device_name: 'Device', device_type: 'Device type', backup_eligible: 'Synced passkey', registration_allowed_until: 'Register until', replaced_devices: 'Replaced devices', require_registered_device: 'Require registered device', address: 'Address', department: 'Department', designation: 'Designation', phone: 'Phone', email: 'Email',
+  office: 'Office', attendance_mode: 'Attendance mode', network: 'Network', label: 'Label', device_class: 'Device class', registered_ip: 'Registered from IP',
 };
 
 function display(key, value) {
@@ -33,6 +36,8 @@ function display(key, value) {
   if (key.endsWith('_at') && typeof value === 'string') return formatTime(value);
   if (key === 'work_minutes') return formatDuration(value);
   if (key === 'holiday_date' || key === 'attendance_date' || key === 'date_of_joining') return formatDateKey(value);
+  if (key === 'attendance_mode') return value === 'desktop' ? 'Office desktop' : 'Mobile GPS';
+  if (key === 'device_class') return value === 'desktop' ? 'Office desktop' : 'Phone';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (Array.isArray(value)) return value.map((v) => (v && typeof v === 'object' ? v.device_name || v.status || '…' : v)).join(', ') || '—';
   return String(value);
@@ -124,6 +129,8 @@ export default function AuditLogsPage() {
             <option value="office_settings">Office settings</option>
             <option value="holiday">Holidays</option>
             <option value="device">Devices</option>
+            <option value="office">Offices</option>
+            <option value="office_network">Office networks</option>
           </Select>
         </div>
         {from > to && <Alert tone="warning" className="mx-4 mb-4 sm:mx-5">“From” must be before “To”.</Alert>}

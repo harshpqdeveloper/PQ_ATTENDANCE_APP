@@ -4,8 +4,9 @@ import { verifyRegistrationResponse } from '@simplewebauthn/server';
 import { postHandler, sendJson, HttpError } from '../_lib/http.js';
 import { getAdminClient } from '../_lib/supabaseAdmin.js';
 import { requireEmployee } from '../_lib/auth.js';
-import { callRpc } from '../_lib/db.js';
+import { callRpc, callRpcWithOptional } from '../_lib/db.js';
 import { challengeFromResponse, requireCredentialResponse, webauthnConfig } from '../_lib/webauthn.js';
+import { clientIp } from '../_lib/clientIp.js';
 import { DEVICE_MESSAGES, describeDevice } from '../../shared/device.js';
 
 export default postHandler(async ({ req, res, body }) => {
@@ -42,7 +43,7 @@ export default postHandler(async ({ req, res, body }) => {
   const described = describeDevice(ua);
   const requestedName = typeof body.deviceName === 'string' ? body.deviceName.trim().replace(/\s+/g, ' ').slice(0, 80) : '';
 
-  const result = await callRpc(supabase, 'device_register_binding', {
+  const result = await callRpcWithOptional(supabase, 'device_register_binding', {
     p_employee_id: employee.id,
     p_credential_id: info.credential.id,
     p_public_key: Buffer.from(info.credential.publicKey).toString('base64url'),
@@ -55,8 +56,10 @@ export default postHandler(async ({ req, res, body }) => {
     p_backed_up: Boolean(info.credentialBackedUp),
     p_aaguid: info.aaguid ?? null,
     p_user_agent: ua,
-  });
-  if (!result?.ok) throw new HttpError(409, DEVICE_MESSAGES[result?.code] ?? 'Device could not be registered.');
+    // Server-observed public IP: desktop-mode registrations must come from the office network.
+    p_client_ip: clientIp(req),
+  }, ['p_client_ip']);
+  if (!result?.ok) throw new HttpError(409, result?.message || DEVICE_MESSAGES[result?.code] || 'Device could not be registered.');
 
   sendJson(res, 201, { binding: result.binding });
 });

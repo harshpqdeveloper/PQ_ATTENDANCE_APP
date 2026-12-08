@@ -47,26 +47,28 @@ export async function readJsonBody(req) {
 }
 
 /**
- * Wraps a POST-only JSON endpoint with uniform error handling.
+ * Wraps a JSON endpoint with uniform error handling. POST bodies must be JSON.
  * Unexpected errors are logged server-side and returned as a generic 500.
  */
-export function postHandler(fn) {
+export function apiHandler(fn, { methods = ['POST'] } = {}) {
   return async function handler(req, res) {
     try {
-      if (req.method !== 'POST') {
-        res.setHeader('Allow', 'POST');
+      if (!methods.includes(req.method)) {
+        res.setHeader('Allow', methods.join(', '));
         throw new HttpError(405, 'Method not allowed.');
       }
-      const contentType = String(req.headers['content-type'] || '');
-      if (!contentType.toLowerCase().includes('application/json')) {
-        throw new HttpError(415, 'Content-Type must be application/json.');
-      }
-      let body;
-      try {
-        body = await readJsonBody(req);
-      } catch (err) {
-        if (err instanceof HttpError) throw err;
-        throw new HttpError(400, 'Invalid JSON body.');
+      let body = {};
+      if (req.method === 'POST') {
+        const contentType = String(req.headers['content-type'] || '');
+        if (!contentType.toLowerCase().includes('application/json')) {
+          throw new HttpError(415, 'Content-Type must be application/json.');
+        }
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          if (err instanceof HttpError) throw err;
+          throw new HttpError(400, 'Invalid JSON body.');
+        }
       }
       await fn({ req, res, body });
     } catch (err) {
@@ -78,4 +80,9 @@ export function postHandler(fn) {
       }
     }
   };
+}
+
+/** A POST-only JSON endpoint. */
+export function postHandler(fn) {
+  return apiHandler(fn, { methods: ['POST'] });
 }

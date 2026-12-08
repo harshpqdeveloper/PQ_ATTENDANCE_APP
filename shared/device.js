@@ -34,4 +34,8 @@ export const DEVICE_MESSAGES = {
   DEVICE_NOT_REGISTERED: 'No device is registered for your account yet. Register this device first.',
   DEVICE_NOT_ACTIVE: 'Your registered device is blocked or revoked. Please contact your administrator.',
   INVALID_ACTION: 'Invalid punch action.',
+  // Desktop attendance (office Windows desktop) registration
+  SYNCED_PASSKEY_NOT_ALLOWED: 'This passkey would sync to other devices (for example Google Password Manager), so it cannot identify one office desktop. Register again and, when asked where to save the passkey, choose “Windows Hello” / “This Windows device”.',
+  DESKTOP_DEVICE_REQUIRED: 'Desktop attendance must be registered from your office Windows desktop, not from a phone or tablet.',
+  DESKTOP_AUTHENTICATOR_REQUIRED: 'Use this desktop’s own Windows Hello (PIN, fingerprint or face) — not a phone or a security key.',
 };

@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import {
-  BarChart3, CalendarDays, ClipboardList, Home, LayoutDashboard, ListChecks, ListTodo, MapPinned, Radar, ScrollText, Settings, Smartphone, UserRound, Users,
+  BarChart3, Building2, CalendarDays, ClipboardList, Home, LayoutDashboard, ListChecks, ListTodo, MapPinned, Network, Radar, ScrollText, Settings, Smartphone, UserRound, Users,
 } from 'lucide-react';
 import { AuthProvider } from './context/AuthContext';
 import { OfficeProvider, useOffice } from './context/OfficeContext';
@@ -29,6 +29,8 @@ const AuditLogsPage = lazy(() => import('./pages/admin/AuditLogsPage'));
 const SettingsPage = lazy(() => import('./pages/admin/SettingsPage'));
 const DevicesPage = lazy(() => import('./pages/admin/DevicesPage'));
 const TaskManagementPage = lazy(() => import('./pages/admin/TaskManagementPage'));
+const OfficesPage = lazy(() => import('./pages/admin/OfficesPage'));
+const DeviceNetworkPage = lazy(() => import('./pages/admin/DeviceNetworkPage'));
 
 const EMPLOYEE_NAV = [
   { to: '/', label: 'Dashboard', mobileLabel: 'Home', icon: Home, end: true, group: 'Attendance', mobile: true },
@@ -43,6 +45,8 @@ const ADMIN_NAV = [
   { to: '/admin/attendance', label: 'Attendance', icon: ClipboardList, group: 'Management', mobile: true },
   { to: '/admin/tasks', label: 'Task Management', icon: ListChecks, group: 'Management' },
   { to: '/admin/devices', label: 'Devices', icon: Smartphone, group: 'Management' },
+  { to: '/admin/device-network', label: 'Device & Network', icon: Network, group: 'Management' },
+  { to: '/admin/offices', label: 'Offices', icon: Building2, group: 'Management' },
   { to: '/admin/reports', label: 'Reports', icon: BarChart3, group: 'Insights', mobile: true },
   { to: '/admin/location-logs', label: 'Location Logs', icon: MapPinned, group: 'Insights' },
   { to: '/admin/gps-diagnostics', label: 'GPS Diagnostics', icon: Radar, group: 'Insights' }, // temporary
@@ -110,6 +114,8 @@ export default function App() {
               <Route path="audit-logs" element={lazyPage(AuditLogsPage)} />
               <Route path="settings" element={lazyPage(SettingsPage)} />
               <Route path="devices" element={lazyPage(DevicesPage)} />
+              <Route path="device-network" element={lazyPage(DeviceNetworkPage)} />
+              <Route path="offices" element={lazyPage(OfficesPage)} />
             </Route>
 
             <Route path="*" element={<NotFound />} />
