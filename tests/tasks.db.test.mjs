@@ -91,6 +91,8 @@ console.log('Workflow migration run #1');
 await db.exec(workflow);
 console.log('Workflow migration run #2 (idempotency)');
 await db.exec(workflow);
+// Device registration was removed after this upgrade (production order).
+await db.exec(mig('20261211000000_remove_device_registration'));
 
 const todayKey = (await db.query('select public.task_today()::text d')).rows[0].d;
 const plus = async (n) => (await db.query('select (public.task_today() + $1::int)::text d', [n])).rows[0].d;

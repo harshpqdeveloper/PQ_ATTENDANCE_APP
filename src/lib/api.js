@@ -42,8 +42,5 @@ async function apiRequest(method, path, payload) {
 /** POSTs JSON to a server-side endpoint (/api/...). */
 export const apiPost = (path, payload) => apiRequest('POST', path, payload);
 
-/** GETs a server-side endpoint (/api/...). */
-export const apiGet = (path) => apiRequest('GET', path);
-
 /** Server-side admin endpoint (/api/admin/*). */
 export const adminApi = (endpoint, payload) => apiPost(`admin/${endpoint}`, payload);

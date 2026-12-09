@@ -4,8 +4,17 @@ import { fileURLToPath } from 'node:url';
 
 // Runs the real migration in an in-memory PostgreSQL (PGlite) with stubs for
 // Supabase's auth schema and roles, then verifies punches, RLS and auditing.
-const schemaPath = fileURLToPath(new URL('../supabase/migrations/20261127000000_pq_attendance.sql', import.meta.url));
-const schema = readFileSync(schemaPath, 'utf8');
+//   node tests/db.test.mjs                   → the base migration only
+//   node tests/db.test.mjs --schema=current  → the same checks on every migration
+//                                              in production order (current schema)
+const read = (name) => readFileSync(fileURLToPath(new URL(`../supabase/migrations/${name}.sql`, import.meta.url)), 'utf8');
+const schema = read('20261127000000_pq_attendance');
+const CURRENT = process.argv.includes('--schema=current');
+const CHAIN = [
+  '20261127000000_pq_attendance', '20261203000000_device_binding', '20261204000000_gps_diagnostics',
+  '20261208000000_task_management', '20261209000000_multi_office_desktop', '20261210000000_task_approval_workflow',
+  '20261211000000_remove_device_registration',
+];
 const db = new PGlite();
 
 let pass = 0, fail = 0;
@@ -29,10 +38,19 @@ await db.exec(`
   create publication supabase_realtime;
 `);
 
-console.log('Schema run #1');
-await db.exec(schema);
-console.log('Schema run #2 (idempotency)');
-await db.exec(schema);
+if (CURRENT) {
+  for (const name of CHAIN) {
+    console.log(`Migration ${name}`);
+    await db.exec(read(name));
+  }
+  console.log('Removal migration run #2 (idempotency)');
+  await db.exec(read(CHAIN.at(-1)));
+} else {
+  console.log('Schema run #1');
+  await db.exec(schema);
+  console.log('Schema run #2 (idempotency)');
+  await db.exec(schema);
+}
 
 const EMP1 = '11111111-1111-1111-1111-111111111111';
 const EMP2 = '22222222-2222-2222-2222-222222222222';

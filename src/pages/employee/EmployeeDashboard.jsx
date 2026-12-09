@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlarmClock, ArrowRight, CalendarCheck2, CalendarX2, CheckCircle2, Clock3, ExternalLink, Fingerprint, Hourglass,
-  Loader2, LocateFixed, LogIn, LogOut, MapPinOff, Monitor, Navigation, PartyPopper, RefreshCw, ShieldAlert, ShieldCheck,
+  Loader2, LocateFixed, LogIn, LogOut, MapPinOff, Navigation, PartyPopper, RefreshCw, ShieldAlert, ShieldCheck,
   Timer, TriangleAlert,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
@@ -11,13 +11,6 @@ import { useOffice } from '../../context/OfficeContext';
 import { useToast } from '../../context/ToastContext';
 import { useGeolocation } from '../../hooks/useGeolocation';
 import { useNow } from '../../hooks/useNow';
-import { useDeviceStatus } from '../../hooks/useDeviceStatus';
-import { useDesktopStatus } from '../../hooks/useDesktopStatus';
-import { DeviceStatusCard, RegisterDeviceModal } from '../../components/device/DeviceCards';
-import { DesktopVerificationCard } from '../../components/desktop/DesktopVerificationCard';
-import { deviceErrorMessage, fetchPunchOptions, PREPARED_MAX_AGE_MS, verifyPunch } from '../../lib/device';
-import { NETWORK_CODES, submitDesktopPunch } from '../../lib/desktop';
-import { DEVICE_MESSAGES } from '../../../shared/device.js';
 import { Card, CardHeader } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
@@ -213,23 +206,6 @@ function CheckStatus({ check, settings, permission }) {
   );
 }
 
-/**
- * Office-desktop mode: whether the punch button is enabled and what the hero
- * card says, from the server's latest verification. The server re-checks
- * everything at the moment of the punch; network problems stay clickable
- * because the network may have changed since the last check.
- */
-function desktopGateOf(net) {
-  const d = net.data;
-  if (!d) {
-    if (net.status === 'error') return { blocked: false, helper: 'Could not check your office network right now. You can still try — the server verifies every punch.' };
-    return { blocked: true, helper: 'Checking your registered desktop and office network…' };
-  }
-  if (d.ok) return { blocked: false, helper: <>Registered desktop verified · connected to the <b className="text-white">{d.network?.office_name}</b> office network</> };
-  if (d.code === 'DEVICE_NOT_REGISTERED' && d.device?.can_register) return { blocked: true, helper: 'Register this office desktop to punch in and out.' };
-  return { blocked: !NETWORK_CODES.includes(d.code), helper: d.message };
-}
-
 // ── Punch button ──────────────────────────────────────────────────────────
 const PUNCH_STYLES = {
   in: { label: 'Punch In', sub: 'Tap to verify & punch', grad: 'from-emerald-400 via-emerald-500 to-emerald-600', ring: '#34d399', glow: 'shadow-[0_20px_50px_-12px_rgb(16_185_129/0.75)]', icon: Fingerprint },
@@ -277,11 +253,11 @@ function PunchButton({ mode, loading, disabled, progress, onClick, statusText })
 }
 
 // ── Cards ─────────────────────────────────────────────────────────────────
-function HeroCard({ record, settings, loc, punching, check, permission, onPunch, lastResult, todayInfo, deviceGate, deviceVerified, desktop }) {
+function HeroCard({ record, settings, loc, punching, check, permission, onPunch, lastResult, todayInfo }) {
   const now = useNow(30000);
   const punchedIn = Boolean(record?.punch_in_at);
   const punchedOut = Boolean(record?.punch_out_at);
-  const gpsBlocked = desktop ? desktop.blocked : loc.key === 'denied' || loc.key === 'unsupported' || Boolean(deviceGate);
+  const gpsBlocked = loc.key === 'denied' || loc.key === 'unsupported';
   const mode = !punchedIn ? 'in' : !punchedOut ? 'out' : 'done';
   const shiftMinutes = Math.max(60, toMinutes(settings?.work_end_time) - toMinutes(settings?.work_start_time));
   const worked = liveWorkMinutes(record, now) ?? 0;
@@ -291,8 +267,6 @@ function HeroCard({ record, settings, loc, punching, check, permission, onPunch,
   let helper;
   if (punching && check) helper = <CheckStatus check={check} settings={settings} permission={permission} />;
   else if (mode === 'done') helper = <>Attendance for today is complete. Total working time: <b className="text-white">{formatDuration(record.work_minutes)}</b>.</>;
-  else if (desktop) helper = punching ? 'Confirm with Windows Hello. The server then verifies your desktop and office network.' : desktop.helper;
-  else if (deviceGate) helper = deviceGate;
   else if (gpsBlocked) helper = 'Turn on location access to punch.';
   else if (loc.key === 'ready') helper = <>You’re inside the office radius · <b className="text-white">{formatDistance(loc.distance)}</b> from office · ±{Math.round(loc.accuracy)} m</>;
   else if (loc.key === 'verified') helper = <>Location verified · <b className="text-white">{formatDistance(loc.distance)}</b> from office · ±{Math.round(loc.accuracy)} m</>;
@@ -324,20 +298,11 @@ function HeroCard({ record, settings, loc, punching, check, permission, onPunch,
           disabled={gpsBlocked}
           progress={punchedIn ? worked / shiftMinutes : 0}
           onClick={() => onPunch(mode)}
-          statusText={desktop ? 'Device & office network' : check ? CHECK_LABELS[checkStep(check, permission)] : null}
+          statusText={check ? CHECK_LABELS[checkStep(check, permission)] : null}
         />
       </div>
 
       <p className="relative mx-auto max-w-sm text-center text-[13px] leading-relaxed text-navy-200">{helper}</p>
-      {deviceVerified && mode !== 'done' && (
-        <p className="relative mt-2 flex items-center justify-center gap-1.5 text-[11px] font-medium text-brand-300">
-          {desktop ? (
-            <><Monitor className="size-3.5" /> Registered office desktop · Windows Hello confirmation required</>
-          ) : (
-            <><Fingerprint className="size-3.5" /> Registered device · fingerprint, face or PIN confirmation required</>
-          )}
-        </p>
-      )}
 
       {todayInfo && (
         <div className="relative mt-4 flex items-start gap-2.5 rounded-2xl bg-white/[0.07] px-4 py-3 text-[13px] text-navy-100 ring-1 ring-white/10">
@@ -347,7 +312,7 @@ function HeroCard({ record, settings, loc, punching, check, permission, onPunch,
 
       {lastResult && !lastResult.ok && (
         <div role="alert" className="relative mt-4 flex items-start gap-2.5 rounded-2xl bg-rose-500/15 px-4 py-3 text-[13px] text-rose-100 ring-1 ring-rose-300/30">
-          {desktop ? <ShieldAlert className="mt-0.5 size-4 shrink-0 text-rose-300" /> : <MapPinOff className="mt-0.5 size-4 shrink-0 text-rose-300" />}
+          <MapPinOff className="mt-0.5 size-4 shrink-0 text-rose-300" />
           <div>
             <p className="font-semibold text-white">Attendance not recorded</p>
             <p className="mt-0.5">{lastResult.message}</p>
@@ -568,131 +533,16 @@ export default function EmployeeDashboard() {
 
   const todayRecord = records.find((r) => r.attendance_date === today) ?? null;
 
-  // Office-desktop employees punch with their registered desktop + the office
-  // network (verified on the server). GPS is not used for them at all.
-  const desktop = employee.attendance_mode === 'desktop';
-  const net = useDesktopStatus({ enabled: desktop });
-
   // Live tracking runs while a punch is still due today and ends once the day is complete.
-  const geo = useGeolocation({ autoStart: !desktop && status !== 'error' && !todayRecord?.punch_out_at });
+  const geo = useGeolocation({ autoStart: status !== 'error' && !todayRecord?.punch_out_at });
   const loc = useLocationState(geo, settings, verifiedPos);
 
-  // ── Registered-device verification ───────────────────────────────────
-  const device = useDeviceStatus();
-  const [registerOpen, setRegisterOpen] = useState(false);
-  const preparedRef = useRef(null);
-  const nextAction = !todayRecord?.punch_in_at ? 'in' : !todayRecord?.punch_out_at ? 'out' : null;
-  const deviceActive = Boolean(device.active);
-
-  // Fetch the device challenge in advance so a tap opens Face ID / fingerprint
-  // straight away (iPhone Safari only allows it directly from a tap).
-  useEffect(() => {
-    preparedRef.current = null;
-    if (!deviceActive || !nextAction) return undefined;
-    let alive = true;
-    const prepare = () => {
-      if (document.visibilityState !== 'visible') return;
-      fetchPunchOptions(nextAction)
-        .then((p) => { if (alive) preparedRef.current = p; })
-        .catch(() => { /* fetched again on tap */ });
-    };
-    prepare();
-    const id = setInterval(prepare, 100000);
-    document.addEventListener('visibilitychange', prepare);
-    return () => {
-      alive = false;
-      clearInterval(id);
-      document.removeEventListener('visibilitychange', prepare);
-    };
-  }, [deviceActive, nextAction]);
-
-  const deviceGate = device.enforced && !device.active
-    ? device.blocked
-      ? 'Your registered device is blocked. Contact your administrator.'
-      : device.canRegister
-        ? 'Register this device to punch in and out.'
-        : 'Your device access was revoked. Ask your administrator to approve a replacement.'
-    : null;
-
-  const desktopGate = desktop ? desktopGateOf(net) : null;
-
-  /** Office desktop: Windows Hello signature + server-side office-network check. No GPS. */
-  const doDesktopPunch = async (action) => {
-    setConfirmOut(false);
-    setPunching(action);
-    setLastResult(null);
-    let refreshDevice = false;
-    try {
-      let prepared = preparedRef.current;
-      preparedRef.current = null;
-      if (!prepared || prepared.action !== action || Date.now() - prepared.fetchedAt > PREPARED_MAX_AGE_MS) {
-        prepared = await fetchPunchOptions(action);
-      }
-      const data = await submitDesktopPunch(prepared);
-      setLastResult(data);
-      if (data?.ok) {
-        const row = data.attendance;
-        setRecords((list) => [row, ...list.filter((r) => r.id !== row.id && r.attendance_date !== row.attendance_date)]);
-        const where = data.verified_office?.name ? ` · ${data.verified_office.name}` : '';
-        toast.success(
-          action === 'in'
-            ? `Punched in at ${formatTime(row.punch_in_at)}${where}`
-            : `Punched out at ${formatTime(row.punch_out_at)} · Worked ${formatDuration(row.work_minutes)}`,
-          { title: data.message },
-        );
-      } else {
-        toast.error(data?.message || 'Attendance could not be recorded.', { title: 'Punch rejected' });
-        if (['ALREADY_PUNCHED_IN', 'ALREADY_PUNCHED_OUT', 'NOT_PUNCHED_IN'].includes(data?.code)) load().catch(() => {});
-        if (String(data?.code).startsWith('DEVICE_')) refreshDevice = true;
-      }
-    } catch (err) {
-      const message = deviceErrorMessage(err);
-      setLastResult({ ok: false, message });
-      toast.error(message, { title: 'Could not punch' });
-      if (err?.status === 403 || err?.status === 409) refreshDevice = true;
-    } finally {
-      setPunching(null);
-      net.reload();
-      if (refreshDevice) device.reload();
-    }
-  };
-
   const doPunch = async (action) => {
-    if (desktop) return doDesktopPunch(action);
     setConfirmOut(false);
     setPunching(action);
     setLastResult(null);
 
-    // 1) Device: fingerprint / face / PIN on the registered device → single-use token
-    let deviceToken = null;
-    if (device.available && (device.active || device.enforced)) {
-      if (!device.active) {
-        const message = device.blocked ? DEVICE_MESSAGES.DEVICE_NOT_ACTIVE : device.canRegister ? DEVICE_MESSAGES.DEVICE_NOT_REGISTERED : DEVICE_MESSAGES.APPROVAL_REQUIRED;
-        setLastResult({ ok: false, message });
-        toast.error(message, { title: 'Device verification required' });
-        if (device.canRegister) setRegisterOpen(true);
-        setPunching(null);
-        return;
-      }
-      try {
-        let prepared = preparedRef.current;
-        preparedRef.current = null;
-        if (!prepared || prepared.action !== action || Date.now() - prepared.fetchedAt > PREPARED_MAX_AGE_MS) {
-          prepared = await fetchPunchOptions(action);
-        }
-        deviceToken = await verifyPunch(prepared);
-      } catch (err) {
-        const message = deviceErrorMessage(err);
-        setLastResult({ ok: false, message });
-        toast.error(message, { title: 'Device not verified' });
-        fetchPunchOptions(action).then((p) => { preparedRef.current = p; }).catch(() => {});
-        setPunching(null);
-        if (err?.status === 403 || err?.status === 409) device.reload();
-        return;
-      }
-    }
-
-    // 2) Location: a brand-new set of high-accuracy readings for this punch (the
+    // Location: a brand-new set of high-accuracy readings for this punch (the
     //    live reading is not reused); the most reliable one is submitted. The
     //    server (record_punch) re-checks accuracy, age and the geofence itself.
     let verified = null;
@@ -728,8 +578,6 @@ export default function EmployeeDashboard() {
         // Device reading time, corrected to the server clock (handles wrong phone clocks).
         p_captured_at: new Date(pos.timestamp + offsetMs).toISOString(),
       };
-      // Only send the token parameter once the device migration is installed.
-      if (device.available) args.p_device_token = deviceToken;
       const { data, error: err } = await supabase.rpc('record_punch', args);
       if (err) throw err;
       resultCode = data?.code ?? null;
@@ -748,7 +596,6 @@ export default function EmployeeDashboard() {
       } else {
         toast.error(punchFailureMessage(data, verified), { title: 'Punch rejected' });
         if (['ALREADY_PUNCHED_IN', 'ALREADY_PUNCHED_OUT', 'NOT_PUNCHED_IN'].includes(data?.code)) load().catch(() => {});
-        if (String(data?.code).startsWith('DEVICE_')) device.reload();
       }
     } catch (err) {
       clientError = err;
@@ -836,25 +683,11 @@ export default function EmployeeDashboard() {
             onPunch={onPunch}
             lastResult={lastResult}
             todayInfo={todayInfo}
-            deviceGate={deviceGate}
-            deviceVerified={deviceActive}
-            desktop={desktopGate}
           />
         </div>
         <div className="space-y-5 sm:space-y-6 lg:col-span-5">
-          {desktop ? (
-            <>
-              <DesktopVerificationCard net={net} device={device} onRegister={() => setRegisterOpen(true)} />
-              <ShiftCard record={todayRecord} settings={settings} />
-            </>
-          ) : (
-            <>
-              {!deviceActive && <DeviceStatusCard device={device} onRegister={() => setRegisterOpen(true)} />}
-              <LocationCard geo={geo} settings={settings} loc={loc} />
-              <ShiftCard record={todayRecord} settings={settings} />
-              {deviceActive && <DeviceStatusCard device={device} onRegister={() => setRegisterOpen(true)} />}
-            </>
-          )}
+          <LocationCard geo={geo} settings={settings} loc={loc} />
+          <ShiftCard record={todayRecord} settings={settings} />
         </div>
       </div>
 
@@ -894,23 +727,8 @@ export default function EmployeeDashboard() {
       </Card>
 
       <p className="flex items-center justify-center gap-1.5 pb-2 text-center text-[11px] text-slate-400">
-        <ShieldCheck className="size-3.5" />
-        {desktop
-          ? 'Your registered desktop, office network and time are verified on the server. Every attempt is logged.'
-          : 'Location, accuracy and time are verified on the server. Every attempt is logged.'}
+        <ShieldCheck className="size-3.5" /> Location, accuracy and time are verified on the server. Every attempt is logged.
       </p>
-
-      <RegisterDeviceModal
-        open={registerOpen}
-        replacement={Boolean(device.pendingGrant)}
-        desktop={desktop}
-        onClose={() => setRegisterOpen(false)}
-        onRegistered={() => {
-          setRegisterOpen(false);
-          device.reload();
-          net.reload();
-        }}
-      />
 
       <Modal
         open={confirmOut}
@@ -936,7 +754,7 @@ export default function EmployeeDashboard() {
             <p className="mt-1 font-display text-xl font-extrabold text-navy-950"><LiveWorked record={todayRecord} /></p>
           </div>
         </div>
-        {!desktop && loc.key !== 'ready' && loc.key !== 'locating' && (
+        {loc.key !== 'ready' && loc.key !== 'locating' && (
           <Alert tone="warning" icon={TriangleAlert} className="mt-4">
             Your location will be checked again. Make sure you are within {settings.radius_m} m of the office.
           </Alert>
