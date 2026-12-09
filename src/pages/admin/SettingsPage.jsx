@@ -39,7 +39,7 @@ function validate(f) {
   if (!Number.isFinite(lat) || lat < -90 || lat > 90) e.latitude = 'Latitude must be between -90 and 90';
   if (!Number.isFinite(lng) || lng < -180 || lng > 180) e.longitude = 'Longitude must be between -180 and 180';
   const r = num(f.radius_m);
-  if (!Number.isInteger(r) || r < 10 || r > 2000) e.radius_m = 'Whole number between 10 and 2000';
+  if (!Number.isInteger(r) || r < 10 || r > 3000) e.radius_m = 'Whole number between 10 and 3000';
   const a = num(f.max_accuracy_m);
   if (!Number.isInteger(a) || a < 5 || a > 500) e.max_accuracy_m = 'Whole number between 5 and 500';
   const age = num(f.max_location_age_s);
@@ -249,7 +249,7 @@ export default function SettingsPage() {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Input label="Latitude" required inputMode="decimal" value={form.latitude} onChange={set('latitude')} error={errors.latitude} className="font-mono" />
                 <Input label="Longitude" required inputMode="decimal" value={form.longitude} onChange={set('longitude')} error={errors.longitude} className="font-mono" />
-                <Input label="Allowed radius (metres)" required type="number" min={10} max={2000} value={form.radius_m} onChange={set('radius_m')} error={errors.radius_m} hint="Default 100 m" />
+                <Input label="Allowed radius (metres)" required type="number" min={10} max={3000} value={form.radius_m} onChange={set('radius_m')} error={errors.radius_m} hint="Default 100 m" />
                 <div className="flex flex-col justify-end gap-2">
                   <Button type="button" variant="soft" icon={Crosshair} loading={locating} onClick={useCurrentLocation}>Use my current location</Button>
                   {coordsOk && (

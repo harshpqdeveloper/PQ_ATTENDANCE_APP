@@ -13,7 +13,7 @@ const CURRENT = process.argv.includes('--schema=current');
 const CHAIN = [
   '20261127000000_pq_attendance', '20261203000000_device_binding', '20261204000000_gps_diagnostics',
   '20261208000000_task_management', '20261209000000_multi_office_desktop', '20261210000000_task_approval_workflow',
-  '20261211000000_remove_device_registration',
+  '20261211000000_remove_device_registration', '20261212000000_radius_3km',
 ];
 const db = new PGlite();
 
@@ -43,8 +43,10 @@ if (CURRENT) {
     console.log(`Migration ${name}`);
     await db.exec(read(name));
   }
-  console.log('Removal migration run #2 (idempotency)');
-  await db.exec(read(CHAIN.at(-1)));
+  for (const name of CHAIN.slice(-2)) {
+    console.log(`Migration ${name} run #2 (idempotency)`);
+    await db.exec(read(name));
+  }
 } else {
   console.log('Schema run #1');
   await db.exec(schema);
@@ -188,6 +190,27 @@ await expectErr('authenticated users cannot call revoke_user_sessions', () => as
 
 q = await as(EMP1, 'select public.get_server_context() as c');
 ok(q.rows[0].c.timezone === 'Asia/Kolkata' && q.rows[0].c.today, 'get_server_context returns IST date', q.rows[0].c);
+
+if (CURRENT) {
+  console.log('\nRadius up to 3 km (20261212000000_radius_3km)');
+  q = await as(ADMIN, `update public.office_settings set radius_m = 3000 returning radius_m`);
+  ok(q.rows[0].radius_m === 3000, 'admin can set a 3000 m (3 km) radius', q.rows[0]);
+  await expectErr('radius above 3000 m is rejected', () => as(ADMIN, `update public.office_settings set radius_m = 3001`), /office_settings_radius/);
+  await expectErr('radius below 10 m is still rejected', () => as(ADMIN, `update public.office_settings set radius_m = 9`), /office_settings_radius/);
+  const E3 = '44444444-4444-4444-4444-444444444444', E4 = '55555555-5555-5555-5555-555555555555';
+  await db.exec(`
+    insert into auth.users values ('${E3}','e003@x.local'),('${E4}','e004@x.local');
+    insert into public.employees (user_id, employee_code, full_name) values ('${E3}','E003','Neha Rao'),('${E4}','E004','Amit Jain');
+  `);
+  r = await punch(E3, 'in', OLAT + 0.0225, OLNG, 20);
+  ok(r.ok && r.code === 'SUCCESS' && r.radius_m === 3000 && r.distance_m > 2400 && r.distance_m < 2600, 'punch in ~2.5 km away succeeds with a 3 km radius', r);
+  r = await punch(E4, 'in', OLAT + 0.029, OLNG, 20);
+  ok(!r.ok && r.code === 'OUTSIDE_RADIUS' && r.distance_m > 3000, 'punch in ~3.2 km away is blocked (outside 3 km)', r);
+  r = await punch(E4, 'in', OLAT + 0.0225, OLNG, 80);
+  ok(!r.ok && r.code === 'LOW_ACCURACY', 'accuracy rule unchanged with a 3 km radius', r);
+  q = await as(ADMIN, `update public.office_settings set radius_m = 120 returning radius_m`);
+  ok(q.rows[0].radius_m === 120, 'radius can be lowered again', q.rows[0]);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

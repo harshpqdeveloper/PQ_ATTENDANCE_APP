@@ -133,7 +133,7 @@ All of it lives in [`supabase/migrations/20261127000000_pq_attendance.sql`](supa
 | `employees` | Profile linked 1:1 to a Supabase Auth user: `employee_code` (login ID), name, contact, department, designation, joining date, `is_active` |
 | `admin_users` | Administrators (linked to Auth users) |
 | `attendance` | One row per employee per IST date: punch in/out times, GPS lat/lng/accuracy/distance for each, source (`gps` / `admin`), `work_minutes`, `is_late`, correction details, remarks |
-| `office_settings` | Single row: office coordinates, `radius_m` (100), `max_accuracy_m` (50), `max_location_age_s` (120), office hours (10:00–19:00), late grace (15 min), weekly offs (Sunday) |
+| `office_settings` | Single row: office coordinates, `radius_m` (default 100, allowed 10–3000 m; up to 3000 since `20261212000000_radius_3km.sql`), `max_accuracy_m` (50), `max_location_age_s` (120), office hours (10:00–19:00), late grace (15 min), weekly offs (Sunday) |
 | `attendance_audit_logs` | Immutable audit trail: entity, action, **reason**, old/new data, admin id + name |
 | `attendance_location_logs` | Every punch attempt with GPS evidence, result code and flags |
 | `holidays` | Company holidays (not counted as absent) |
@@ -327,7 +327,7 @@ Forgotten passwords are reset by an administrator (Employees → Password).
 
 ```bash
 npm test            # every suite below
-npm run test:db     # 52 checks on the base migration, then the same 52 on the full current schema (all migrations)
+npm run test:db     # 52 checks on the base migration, then 59 on the full current schema (all migrations, incl. the 3 km radius)
 npm run test:api    # /api handlers against a mock Supabase
 npm run test:gps    # GPS maths + GPS diagnostics + device-registration removal (in-memory PostgreSQL, PGlite)
 npm run test:tasks  # task management unit tests + full workflow against the real migrations
