@@ -13,7 +13,7 @@ const CURRENT = process.argv.includes('--schema=current');
 const CHAIN = [
   '20261127000000_pq_attendance', '20261203000000_device_binding', '20261204000000_gps_diagnostics',
   '20261208000000_task_management', '20261209000000_multi_office_desktop', '20261210000000_task_approval_workflow',
-  '20261211000000_remove_device_registration', '20261212000000_radius_3km',
+  '20261211000000_remove_device_registration', '20261212000000_radius_3km', '20261218000000_photo_attendance_requests',
 ];
 const db = new PGlite();
 

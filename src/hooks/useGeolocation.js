@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  acquireVerifiedPosition, bestRecentReading, GEO_REQUEST, geoErrorFromPosition, geolocationSupport, positionFromSnapshot,
-  snapshotPosition,
+  acquireVerifiedPosition, bestRecentReading, GEO_REQUEST, geoErrorFromPosition, geolocationSupport, noteReadingAccuracy,
+  positionFromSnapshot, snapshotPosition,
 } from '../lib/geo';
 
 /** After this long without a precise fix, "improving accuracy" becomes "weak signal". */
@@ -18,6 +18,11 @@ const BEST_WINDOW_MS = 15000;
  * - Tracking uses GEO_REQUEST (high accuracy, never a cached fix), pauses while
  *   the page is hidden and resumes when it is visible again.
  * - `stop()` ends tracking (e.g. after a punch); `start()` begins again.
+ *   A (re)start clears the shown reading, so after Refresh or coming back to
+ *   the page (e.g. from the phone's location settings) an old / approximate
+ *   reading is never shown as current; `start({ keepPosition: true })` keeps it.
+ * - Location allowed again after a denial (Permissions API change event):
+ *   tracking restarts by itself, no reload needed.
  * - Errors stay distinct: PERMISSION_DENIED, POSITION_UNAVAILABLE, TIMEOUT,
  *   UNSUPPORTED / INSECURE. A timeout or unavailable error keeps the watch
  *   running, so tracking recovers by itself when the signal comes back.
@@ -36,6 +41,8 @@ export function useGeolocation({ autoStart = true } = {}) {
   const warmTimerRef = useRef(null);
   const autoStartedRef = useRef(false);
   const recentRef = useRef([]); // recent live readings (BEST_WINDOW_MS)
+  const deniedRef = useRef(false); // tracking stopped because permission was denied
+  const startRef = useRef(null);
 
   // Permission state (not available in every browser)
   useEffect(() => {
@@ -48,7 +55,11 @@ export function useGeolocation({ autoStart = true } = {}) {
         if (!alive) return;
         status = s;
         setPermission(s.state);
-        s.onchange = () => setPermission(s.state);
+        s.onchange = () => {
+          setPermission(s.state);
+          // Allowed again in the browser / phone settings: resume tracking.
+          if (s.state === 'granted' && deniedRef.current) startRef.current?.();
+        };
       })
       .catch(() => {});
     return () => {
@@ -72,13 +83,15 @@ export function useGeolocation({ autoStart = true } = {}) {
     clearWatch();
   }, [clearWatch]);
 
-  const start = useCallback(() => {
+  const start = useCallback(({ keepPosition = false } = {}) => {
     if (support) {
       setError(support);
       return;
     }
     wantedRef.current = true;
+    deniedRef.current = false;
     if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
+    if (!keepPosition) setPosition(null); // wait for a new reading instead of showing an old one
     setError(null);
     setWatching(true);
     setWarmingUp(true);
@@ -89,6 +102,7 @@ export function useGeolocation({ autoStart = true } = {}) {
       (pos) => {
         // Plain copy + arrival time, so an already-old (cached) fix can be recognised.
         const snap = snapshotPosition(pos, 'watch');
+        noteReadingAccuracy(snap.accuracy, snap.receivedAt);
         recentRef.current = [...recentRef.current.filter((r) => snap.receivedAt - r.receivedAt <= BEST_WINDOW_MS), snap];
         const shown = bestRecentReading(recentRef.current);
         setPosition((cur) => (cur && cur.timestamp === shown.timestamp && cur.coords.latitude === shown.latitude
@@ -101,11 +115,16 @@ export function useGeolocation({ autoStart = true } = {}) {
         if (err.code === 1) {
           setPermission('denied');
           stop();
+          deniedRef.current = true;
         }
       },
       GEO_REQUEST,
     );
   }, [support, stop]);
+
+  useEffect(() => {
+    startRef.current = start;
+  }, [start]);
 
   // Start once when enabled; stop when disabled (e.g. attendance complete for the day).
   useEffect(() => {
@@ -136,13 +155,17 @@ export function useGeolocation({ autoStart = true } = {}) {
   const acquire = useCallback(async (opts) => {
     try {
       const verified = await acquireVerifiedPosition(opts);
+      noteReadingAccuracy(verified.chosen?.accuracy);
       setPosition(verified.position);
       setError(null);
       setPermission('granted');
       return verified;
     } catch (err) {
       setError(err);
-      if (err.code === 'PERMISSION_DENIED') setPermission('denied');
+      if (err.code === 'PERMISSION_DENIED') {
+        setPermission('denied');
+        deniedRef.current = true;
+      }
       throw err;
     }
   }, []);

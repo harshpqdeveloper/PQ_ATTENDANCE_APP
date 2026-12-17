@@ -1,4 +1,4 @@
-import { ExternalLink, MapPinCheck, Monitor, PenLine, ShieldCheck } from 'lucide-react';
+import { Camera, ExternalLink, MapPinCheck, Monitor, PenLine, ShieldCheck } from 'lucide-react';
 import { accuracyBand, formatDistance, mapsUrl } from '../../lib/geo';
 
 const BAND_TEXT = { green: 'text-emerald-600', amber: 'text-amber-600', red: 'text-rose-600', slate: 'text-slate-400' };
@@ -23,6 +23,14 @@ export function PunchLocation({ label, record, side }) {
       <p className="flex items-center gap-1.5 text-xs whitespace-nowrap text-slate-500" title="Registered office desktop + office network verified by the server">
         <span className="w-7 font-semibold text-slate-400">{label}</span>
         <Monitor className="size-3 text-brand-600" /> Office desktop{ip ? <span className="font-mono text-[11px] text-slate-600">· {ip}</span> : null}
+      </p>
+    );
+  }
+  if (source === 'photo') {
+    return (
+      <p className="flex items-center gap-1.5 text-xs whitespace-nowrap text-slate-500" title="GPS verification failed: live photo request approved by an administrator">
+        <span className="w-7 font-semibold text-slate-400">{label}</span>
+        <Camera className="size-3 text-amber-600" /> Photo · approved by admin
       </p>
     );
   }
@@ -58,6 +66,14 @@ export function LocationVerification({ record }) {
   if (!record?.punch_in_at) return null;
   const manual = record.punch_in_source === 'admin' || (record.punch_out_at && record.punch_out_source === 'admin');
   const desktop = record.punch_in_source === 'desktop' || record.punch_out_source === 'desktop';
+  const photo = record.punch_in_source === 'photo' || (record.punch_out_at && record.punch_out_source === 'photo');
+  if (!manual && photo) {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600" title="GPS verification failed: a live photo request was approved by an administrator">
+        <Camera className="size-3" /> Photo · admin approved
+      </span>
+    );
+  }
   if (!manual && desktop) {
     return (
       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600" title="Registered office desktop (Windows Hello) and office network were verified by the server at punch time">

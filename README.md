@@ -23,6 +23,7 @@ Employees punch in and out from their phone browser only when they are within **
 11. [Troubleshooting](#11-troubleshooting)
 12. [Device registration removed (GPS only)](#12-device-registration-removed-gps-only)
 13. [Task Management & Time Tracking](#13-task-management--time-tracking)
+14. [GPS failed: live photo attendance request](#14-gps-failed-live-photo-attendance-request)
 
 ---
 
@@ -327,10 +328,11 @@ Forgotten passwords are reset by an administrator (Employees → Password).
 
 ```bash
 npm test            # every suite below
-npm run test:db     # 52 checks on the base migration, then 59 on the full current schema (all migrations, incl. the 3 km radius)
+npm run test:db     # 52 checks on the base migration, then 59 on the full current schema (all migrations, incl. the 3 km radius and photo requests)
 npm run test:api    # /api handlers against a mock Supabase
 npm run test:gps    # GPS maths + GPS diagnostics + device-registration removal (in-memory PostgreSQL, PGlite)
 npm run test:tasks  # task management unit tests + full workflow against the real migrations
+npm run test:photo  # GPS-failure photo requests: unit checks + full workflow against the real migrations
 ```
 
 The database suite covers the geofence and distance, accuracy and freshness checks, duplicate and ordering rules, IST dates, the late flag, RLS isolation (employee vs admin vs anonymous), audited admin corrections, immutable audit rows, settings and holiday auditing, and session revocation.
@@ -347,6 +349,7 @@ The database suite covers the geofence and distance, accuracy and freshness chec
 | "Server API not found" | Run with `npm run dev` (not a plain static server) or deploy to Vercel. |
 | Creating an employee fails with an invalid email | Set `VITE_EMPLOYEE_EMAIL_DOMAIN` to a domain your company owns (before creating employees). |
 | "This account does not have administrator access" | Add the user to `admin_users` (see 5.5). |
+| One Android phone shows "Approximate location only", ±2000 m, "Can't measure" (Google Maps is fine on the same phone) | Android is giving **Chrome** only *approximate* location: every reading is exactly ±2000 m and the same grid point repeats for days. A website cannot change this. On the phone: Settings → Apps → **Chrome** → Permissions → Location → "Allow only while using the app" + **"Use precise location" ON** (Android 12+; Google Maps has its own separate permission), then close Chrome fully and reopen. The dashboard's **Live location → Location details** shows the accuracy, browser, real Android version and model; Admin → GPS Diagnostics shows every attempt. ±1000–1999 m on Android means a tower / Wi-Fi estimate without GPS: turn on Location and "Google Location Accuracy". |
 | Employees always get `LOW_ACCURACY` | Turn on precise location on the phone and move near a window, or raise **Maximum GPS accuracy** in Settings. |
 | `STALE_LOCATION` | The phone's clock or GPS cache is far off. Refresh location, or raise or disable (0) **Maximum reading age**. |
 | Location blocked | Re-enable location for the site in browser settings (instructions are shown on the dashboard) and reload. The site must be opened via `https://`. |
@@ -424,3 +427,52 @@ npm run test:tasks:race   # real PostgreSQL: parallel approvals never exceed 3 o
 ### Rollback
 - Workflow only: run `supabase/rollback/20261210000000_task_approval_workflow_rollback.sql`, then redeploy the previous frontend. It first copies everything into `employee_tasks_backup_20261210` and `employee_task_events_backup_20261210`, then restores the one-ongoing-task version (extra ongoing tasks go back to Lineup, rejected tasks are removed from the live table).
 - Whole module: `supabase/rollback/20261208000000_task_management_rollback.sql`. **This deletes all task history.** Attendance is not affected.
+
+
+---
+
+## 14. GPS failed: live photo attendance request
+
+When a punch **cannot be verified by GPS**, the front camera opens so the employee can send a live photo for **administrator approval**. The photo never records attendance by itself.
+
+### When the camera opens
+- No location at all: location permission denied, Location / GPS off, no GPS signal (timeout), browser without location support.
+- Location not good enough to check the geofence: approximate location (±1 km or worse, e.g. Android "Approximate location"), accuracy worse than the office limit, only an old reading; or the server refuses the reading for the same reasons (`LOW_ACCURACY`, `STALE_LOCATION`, invalid reading).
+- **Not** when the location is accurate but outside the office radius (`OUTSIDE_RADIUS`). That is a real geofence answer and stays a normal rejection. The radius is not changed.
+- There is no automatic GPS retry loop. One GPS attempt is made (as before; on a phone stuck on approximate location the app gives up after about 10–30 s), then the camera opens with the message *"GPS verification failed. Please capture a live photo with your office surroundings visible."* A **Take live photo** button stays on the dashboard if the employee closes the camera.
+
+### The photo
+- Live front camera only. There is no file or gallery picker. The server also refuses camera-app / gallery JPEGs (EXIF block), photos older than 10 minutes and anything that is not a JPEG of 2 KB–1.5 MB.
+- An on-device face check (face-api tiny face detector, downloaded only when the camera opens; model in `public/models/`) shows *"Please move your phone slightly away so your surroundings are visible."* and blocks capture while the face fills the frame. It is guidance only and is not face recognition.
+- The capture time is recorded (phone clock corrected to the server clock). The employee can retake before submitting.
+- Sent with the photo: action (Punch In / Out), the GPS failure reason and message, the GPS reading the phone had (if any) and the office settings at that moment. The server re-checks that reading (`gps_check`: NONE / APPROXIMATE / LOW_ACCURACY / STALE / INSIDE / OUTSIDE) and stores the employee ID and name, request time, IP and browser.
+- **A photo does not prove that the employee was at the office.** The administrator compares the background and the GPS details and decides.
+
+### Rules
+- Status is **Pending Approval** until an administrator approves or rejects. Nothing is ever approved automatically.
+- One pending or approved request per employee, day and punch (database unique index). Up to 10 requests per employee per 24 h. A rejected request can be sent again.
+- While a Punch In request is pending, the employee can still send a Punch Out request (also by photo). An administrator must approve the Punch In first.
+- **Approve** writes the punch at the time the request was sent (server clock) with source `photo`. The late flag and working time are computed by the existing rules. Approval is refused if the day already has that punch (for example, GPS worked later): reject the request instead.
+- **Reject** takes an optional reason, which the employee sees on the dashboard.
+- Every decision is in the audit log (`attendance_request` approve/reject, with the admin and the reason). An approval also creates the normal attendance audit entry.
+
+### Screens
+- Employee dashboard: camera dialog, "Approval pending" on the punch card, and a **Photo attendance requests** card with Pending Approval / Approved / Rejected (+ the reason).
+- Admin → **GPS Failed Requests** (live count badge): list with photo, employee, failure reason and GPS check. Opening a request shows the details and the **Approve** / **Reject** buttons.
+- Attendance tables show a **Photo** tag. The Excel export shows "Photo (admin approved)".
+
+### Database (`supabase/migrations/20261218000000_photo_attendance_requests.sql`)
+- New table `attendance_requests`: the request, the GPS evidence, the office snapshot and the decision. Employees read their own rows and admins read all. Nobody can write directly.
+- New table `attendance_request_photos`: the photo (bytea, ≤ 1.5 MB). Row-level security is on with no policies and no table grants. Photos are readable only through `get_attendance_request_photo()` by the employee who sent it or an admin.
+- Functions: `submit_attendance_request` (employee), `get_attendance_request_photo`, `admin_decide_attendance_request` (admin only, audited).
+- Existing checks only gain values: punch source `photo`; audit entity `attendance_request`; audit actions `approve` and `reject`. No existing row, column or function (including `record_punch`) is changed. The table is added to Supabase Realtime.
+- Storage: a photo is usually 100–250 KB, so about 1 MB per 5–10 requests in the database.
+
+### Deploy
+1. Run all of `supabase/migrations/20261218000000_photo_attendance_requests.sql` in the Supabase SQL Editor (safe to re-run).
+2. Then deploy the frontend. `vercel.json` now allows the camera for this site only: `Permissions-Policy: camera=(self)`. If the frontend goes first, the fallback cannot send requests until the SQL is run; GPS punching is unaffected.
+
+### Tests
+```bash
+npm run test:photo   # 55 unit checks + 97 database checks on the real migrations (PGlite)
+```

@@ -4,10 +4,12 @@
 // permission denied, weak signal, slow first fix, and a replay of the real
 // "1–2 km away" case (Android Chrome with Approximate location).
 import {
-  acquireVerifiedPosition, accuracyBand, bestRecentReading, chooseReading, distanceMeters, GEO_REQUEST, isApproximate,
-  readingsAgree, readingVerdict, suspicionFlags,
+  acquireVerifiedPosition, accuracyBand, approximateCause, approximateSeenRecently, bestRecentReading, chooseReading,
+  classifyReading, distanceMeters, GEO_REQUEST, isApproximate, noteReadingAccuracy, readingsAgree, readingVerdict,
+  suspicionFlags,
 } from '../src/lib/geo.js';
 import { detectPlatform, locationHelp } from '../src/lib/locationHelp.js';
+import { errorMessage } from '../src/lib/errors.js';
 
 let pass = 0, fail = 0;
 const ok = (cond, label, extra) => {
@@ -339,6 +341,120 @@ console.log('\nchooseReading helpers');
   ok(readingsAgree(r1, r2), '15 m apart with ±10 m each agree');
   ok(chooseReading([]) === null, 'no readings → null');
   ok(chooseReading([r1, r2]).chosen === r2, 'equal accuracy → most recent wins');
+}
+
+// ── Approximate location: which cause, which fix ────────────────────────────
+console.log('\nApproximate location: cause of a ±1 km+ reading');
+ok(approximateCause(2000, 'android') === 'permission', 'Android ±2000 m → Chrome has only approximate-location permission');
+ok(approximateCause(1500, 'android') === 'network', 'Android ±1500 m → tower / Wi-Fi estimate without GPS');
+ok(approximateCause(1500, 'ios') === 'permission', 'iPhone ±1500 m → Precise Location off');
+ok(approximateCause(1873, 'desktop') === 'computer', 'computer ±1873 m (production Edge reading) → Wi-Fi / IP location');
+ok(approximateCause(999, 'android') === null && approximateCause(40, 'android') === null, 'better than ±1000 m is not approximate');
+
+console.log('\nReal case replay: the affected Android phone (production gps_diagnostics, 8–16 Dec)');
+{
+  // Every reading exactly ±2000 m; the same two grid points (1071 m and 1344 m from the
+  // office) came back on different days; one reading per attempt, 0–15 min old.
+  const P1071 = offset(1071, 200), P1344 = offset(1344, 160);
+  const { r, ms } = await run([{ at: 20, lat: P1344.lat, lng: P1344.lng, acc: 2000, age: 17_000, via: 'both' }]);
+  ok(r && r.approximate && r.cached && readingVerdict(r, { maxAccuracy: 50 }) === 'APPROXIMATE', '±2000 m, 17 s old → approximate, never submitted');
+  ok(ms >= FAST.approximateGiveUpMs - 20 && ms < FAST.maxWaitMs - 100, 'gives up early (a precise fix will not come)', ms);
+  const { r: r2 } = await run([{ at: 20, lat: P1071.lat, lng: P1071.lng, acc: 2000, age: 0, via: 'both' }]);
+  ok(r2 && r2.approximate && readingVerdict(r2, { maxAccuracy: 50 }) === 'APPROXIMATE', 'fresh ±2000 m reading (age 0 s) → still approximate');
+  ok(approximateCause(r2.chosen.accuracy, 'android') === 'permission', 'diagnosed as approximate-location permission, not weak GPS');
+}
+
+// ── Live display classification (the 10 field scenarios) ────────────────────
+console.log('\nLive display: field scenarios (classifyReading)');
+{
+  const SET = { latitude: OFFICE.lat, longitude: OFFICE.lng, radius_m: RADIUS, max_accuracy_m: 50 };
+  const NOW = 1_765_000_000_000;
+  const pos = (d, acc, { deliveredAge = 500, receivedAgo = 0, deg = 90 } = {}) => {
+    const p = offset(d, deg);
+    const receivedAt = NOW - receivedAgo;
+    return { coords: { latitude: p.lat, longitude: p.lng, accuracy: acc }, timestamp: receivedAt - deliveredAge, receivedAt };
+  };
+  const cls = (position, extra = {}) => classifyReading({ position, settings: SET, os: 'android', watching: true, nowMs: NOW, ...extra });
+
+  let c = cls(pos(75, 18));
+  ok(c.key === 'ready' && c.acceptable && Math.round(c.distance) === 75, '1/6. accurate GPS (±18 m), 75 m away → Reliable · Inside office', { key: c.key, d: c.distance });
+  c = cls(pos(299, 12));
+  ok(c.key === 'ready' && c.inside, '6. 299 m with ±12 m → inside the 300 m zone');
+  c = cls(pos(350, 12));
+  ok(c.key === 'outside' && !c.acceptable, '7. 350 m with ±12 m → Outside office, not acceptable');
+  c = cls(pos(1344, 2000, { deliveredAge: 17_000 }));
+  ok(c.key === 'approximate' && c.approximateCause === 'permission' && !c.acceptable, '2. ±2000 m → Approximate only (permission), not acceptable');
+  c = cls(pos(100, 2000));
+  ok(c.key === 'approximate' && !c.acceptable, '2. ±2000 m reading that happens to land 100 m from office → still NOT inside');
+  c = cls(pos(800, 1500));
+  ok(c.key === 'approximate' && c.approximateCause === 'network', '2. Android ±1500 m → GPS not in use (network estimate)');
+  c = cls(pos(60, 80));
+  ok(c.key === 'low-accuracy' && !c.acceptable, '8. poor accuracy ±80 m (limit ±50 m) → weak GPS, not acceptable');
+  c = cls(pos(60, 80), { warmingUp: true });
+  ok(c.key === 'improving', '8. ±80 m in the first seconds → Improving (waiting for GPS)');
+  c = cls(pos(60, 35), { warmingUp: true });
+  ok(c.key === 'improving', '±35 m Wi-Fi estimate while warming up → waits for a real GPS fix');
+  c = cls(pos(50, 10, { deliveredAge: 120_000 }));
+  ok(c.key === 'stale' && !c.acceptable, '9. previously cached location (delivered 2 min old) → Old reading, not acceptable');
+  c = cls(pos(50, 10, { receivedAgo: 90_000 }), { signalLost: true });
+  ok(c.key === 'slow' && !c.acceptable, '5. timeout after the last reading (90 s ago) → signal lost, not acceptable');
+  c = cls(pos(50, 10, { receivedAgo: 5_000 }), { signalLost: true });
+  ok(c.key === 'ready', '   one timeout does not hide a reading received 5 s ago');
+  c = cls(pos(50, 10, { receivedAgo: 90_000 }), { signalLost: true, watching: false });
+  ok(c.key === 'ready', '   tracking stopped (day complete) → last reading kept, not "signal lost"');
+  c = cls(pos(50, 10), { verified: true });
+  ok(c.key === 'verified', 'reading accepted by the server at the last punch → Verified');
+  ok(Math.abs(cls(pos(250, 45)).distance - 250) < 0.5, 'distance is pure Haversine (accuracy never added or subtracted)');
+}
+
+console.log('\nScenario 3/4/5: GPS disabled, permission denied, timeout (acquisition)');
+{
+  const off = await run([{ at: 20, error: 2 }, { at: 200, error: 2 }, { at: 400, error: 2 }]);
+  ok(!off.r && off.err?.code === 'POSITION_UNAVAILABLE', '3. GPS disabled → POSITION_UNAVAILABLE');
+  const denied = await run([{ at: 20, error: 1 }]);
+  ok(!denied.r && denied.err?.code === 'PERMISSION_DENIED' && denied.ms < 200, '4. permission denied → PERMISSION_DENIED immediately');
+  const silent = await run([]);
+  ok(!silent.r && silent.err?.code === 'TIMEOUT', '5. no reading at all → TIMEOUT (after the full wait)');
+}
+
+console.log('\nScenario 10: network unavailable');
+ok(/Network error/.test(errorMessage(new TypeError('Failed to fetch'))), '10. fetch failure → "Network error. Check your internet connection"');
+ok(/Network error/.test(errorMessage({ message: 'NetworkError when attempting to fetch resource.' })), '10. Firefox network error recognised');
+
+console.log('\nApproximate-location memory (a timeout on a phone that recently sent ±2000 m)');
+{
+  const T = 1_765_000_000_000;
+  ok(approximateSeenRecently(T) === false, 'no storage (Node / blocked) → false, no crash');
+  noteReadingAccuracy(2000, T); // must not throw without storage
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  noteReadingAccuracy(2000, T);
+  ok(approximateSeenRecently(T + 3600_000), 'remembered after a ±2000 m reading');
+  noteReadingAccuracy(300, T + 1);
+  ok(approximateSeenRecently(T + 2), 'a ±300 m reading neither sets nor clears it');
+  noteReadingAccuracy(25, T + 3);
+  ok(!approximateSeenRecently(T + 4), 'cleared after a precise reading (precise location fixed)');
+  noteReadingAccuracy(2000, T);
+  ok(!approximateSeenRecently(T + 8 * 86400_000), 'forgotten after 7 days');
+  delete globalThis.localStorage;
+}
+
+console.log('\nFix-it steps for the approximate-location phone');
+{
+  const ua = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36';
+  const frozen = detectPlatform(ua);
+  ok(frozen.os === 'android' && frozen.osMajor === null && frozen.osLabel === 'Android', 'frozen "Android 10; K" user agent is not trusted as the real version');
+  const a14 = detectPlatform(ua, { platform: 'Android', version: '14.0.0', model: 'SM-A146B' });
+  ok(a14.osMajor === 14 && a14.osLabel === 'Android 14' && a14.model === 'SM-A146B', 'real version and model from client hints');
+  const mismatch = detectPlatform(ua, { platform: 'Windows', version: '19.0.0', model: '' });
+  ok(mismatch.osMajor === null && mismatch.osLabel === 'Android', 'client hints that disagree with the user agent are ignored');
+  const s14 = locationHelp('approximate', a14).steps.join(' ');
+  ok(/Turn ON "Use precise location"/.test(s14) && /Google Maps has its own/.test(s14) && /swipe it away/.test(s14), 'Android 12+: precise switch for Chrome itself, then restart Chrome');
+  ok(!/Google Location Accuracy/.test(s14), 'approximate fix no longer sends people to "Google Location Accuracy" (does not help here)');
+  const s11 = locationHelp('approximate', detectPlatform(ua, { platform: 'Android', version: '11', model: 'M2101K7AI' })).steps.join(' ');
+  ok(!/Turn ON "Use precise location"/.test(s11) && /Android 11 has no "Use precise location"/.test(s11) && /blurred/.test(s11), 'Android 11: no precise switch → phone privacy setting instead');
+  const net = locationHelp('network', a14);
+  ok(/not using GPS/.test(net.title) && /Google Location Accuracy/.test(net.steps.join(' ')), 'tower / Wi-Fi estimate: Location + Google Location Accuracy steps');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

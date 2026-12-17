@@ -69,7 +69,12 @@ function likelyCause(d) {
   if (d.error?.code === 'PERMISSION_DENIED' || d.permission === 'denied') return 'Location permission is blocked for this website in the browser.';
   if (d.geofence_check === 'NO_READING') return d.error ? `The phone returned no location (${d.error.code}${d.error.message ? `: ${d.error.message}` : ''}).` : 'No location reading was submitted.';
   if (d.approximate || d.geofence_check === 'APPROXIMATE') {
-    return `The browser has only "approximate location" permission (±${Math.round(d.accuracy_m ?? 0)} m). Google Maps can still be correct because it has its own precise permission. Ask the employee to turn on "Use precise location" (Android) / "Precise Location" (iPhone) for ${BROWSERS[d.browser] ?? 'the browser'}.`;
+    const acc = Math.round(d.accuracy_m ?? 0);
+    if (d.os === 'android' && acc > 0 && acc < 2000) {
+      return `The phone was not using GPS: a Wi-Fi / mobile-tower estimate (±${acc} m). Ask the employee to turn on Location and "Google Location Accuracy", then try near a window.`;
+    }
+    if (d.os === 'desktop') return `A computer's Wi-Fi / IP based location (±${acc} m). Attendance needs a phone with GPS.`;
+    return `The browser has only "approximate location" permission (±${acc} m${d.os === 'android' ? ': exactly how Android reports Approximate location' : ''}). Google Maps can still be correct because it has its own precise permission. Ask the employee to turn on "Use precise location" (Android) / "Precise Location" (iPhone) for ${BROWSERS[d.browser] ?? 'the browser'}.`;
   }
   if (d.cached || d.geofence_check === 'STALE') return 'The phone returned an old (cached) position instead of a fresh GPS fix — precise location off or GPS asleep.';
   if (d.geofence_check === 'LOW_ACCURACY') return 'The GPS fix was not precise enough (indoors / weak signal).';
@@ -114,7 +119,7 @@ function Details({ d }) {
     ['Readings captured', <span key="r" className="tabular-nums">{d.reading_count ?? '—'} total · {d.fresh_count ?? '—'} fresh · {d.good_count ?? '—'} within ±{d.max_accuracy_m ?? '?'} m{d.spread_m ? ` · spread ${d.spread_m} m` : ''}{d.unstable ? ' · unstable' : ''}</span>],
     ['Time spent locating', d.elapsed_ms != null ? `${(d.elapsed_ms / 1000).toFixed(1)} s` : '—'],
     ['Location permission', d.permission ?? '—'],
-    ['Browser / device', <span key="b">{d.platform ?? '—'}{d.client?.screen ? ` · ${d.client.screen}` : ''}</span>],
+    ['Browser / device', <span key="b">{d.platform ?? '—'}{d.client?.model ? ` · ${d.client.model}` : ''}{d.client?.os_version && d.os !== 'desktop' ? ` · ${d.os === 'ios' ? 'iOS' : 'Android'} ${String(d.client.os_version).replace(/(\.0)+$/, '')}` : ''}{d.client?.screen ? ` · ${d.client.screen}` : ''}</span>],
     ['Geofence verification (server)', <Badge key="g" tone={geo.tone} dot>{geo.label}</Badge>],
     ['Punch result', resultLabel(d.result_code)],
     ['Zone used', d.radius_m != null ? `${d.radius_m} m radius · max accuracy ±${d.max_accuracy_m} m` : '—'],

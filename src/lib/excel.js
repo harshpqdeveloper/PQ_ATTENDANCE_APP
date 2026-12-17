@@ -308,6 +308,7 @@ export async function exportEmployeeAttendance({ employee, days, summary, period
     if (d.status === 'upcoming' || d.status === 'not_joined') continue;
     const r = d.record;
     const manual = r && (r.punch_in_source === 'admin' || r.punch_out_source === 'admin');
+    const photo = r && (r.punch_in_source === 'photo' || r.punch_out_source === 'photo');
     const row = ws.addRow([
       formatDateKey(d.dateKey),
       weekdayShort(d.dateKey),
@@ -317,7 +318,7 @@ export async function exportEmployeeAttendance({ employee, days, summary, period
       minutesToDecimalHours(r?.work_minutes),
       statusLabel(d),
       r?.punch_in_at ? (d.isLate ? 'Yes' : 'No') : '',
-      r ? (manual ? 'Manual (admin)' : 'GPS') : '',
+      r ? (manual ? 'Manual (admin)' : photo ? 'Photo (admin approved)' : 'GPS') : '',
       r?.punch_in_distance_m ?? '',
       r?.remarks || r?.correction_reason || '',
     ]);

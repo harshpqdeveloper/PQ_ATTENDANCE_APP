@@ -29,6 +29,13 @@ export function SourceTag({ source }) {
       </span>
     );
   }
+  if (source === 'photo') {
+    return (
+      <span className="ml-1.5 rounded-md bg-amber-50 px-1.5 py-0.5 align-middle text-[9px] font-bold tracking-wider text-amber-700 uppercase ring-1 ring-amber-200" title="GPS verification failed: live photo request approved by an administrator">
+        Photo
+      </span>
+    );
+  }
   if (source !== 'admin') return null;
   return (
     <span className="ml-1.5 rounded-md bg-violet-50 px-1.5 py-0.5 align-middle text-[9px] font-bold tracking-wider text-violet-600 uppercase ring-1 ring-violet-200">

@@ -56,6 +56,30 @@ export function accuracyBand(accuracy) {
 
 export const isApproximate = (accuracy) => Number(accuracy) >= APPROXIMATE_ACCURACY_M;
 
+/**
+ * Android's "Approximate location" permission always reports at least this
+ * accuracy: the OS snaps the position to a ~2 km grid, so the same point repeats
+ * for hours or days. Chrome passes it on to websites unchanged.
+ */
+export const ANDROID_APPROXIMATE_M = 2000;
+
+/**
+ * Why a reading is too rough for the geofence (null when it is not):
+ * - 'permission': the browser app may use only an approximate location
+ *   (Android ±2000 m grid, iPhone "Precise Location" off). Google Maps can
+ *   still be right because it has its own location permission;
+ * - 'network': an Android Wi-Fi / mobile-tower estimate without GPS (±1–2 km);
+ * - 'computer': a desktop / laptop browser (Wi-Fi or IP based).
+ * A website cannot switch a phone to precise location; it can only tell which
+ * of these it received and show the right fix.
+ */
+export function approximateCause(accuracy, os) {
+  if (!isApproximate(accuracy)) return null;
+  if (os === 'desktop') return 'computer';
+  if (os === 'android' && Number(accuracy) < ANDROID_APPROXIMATE_M) return 'network';
+  return 'permission';
+}
+
 // ── Errors ──────────────────────────────────────────────────────────────────
 
 export class GeoError extends Error {
@@ -385,6 +409,91 @@ export function readingVerdict(verified, { maxAccuracy = 50, maxAgeS = 120, nowM
   if (!(verified.chosen.accuracy > 0) || verified.chosen.accuracy > maxAccuracy) return 'WEAK_GPS';
   if (maxAgeS > 0 && (nowMs - verified.chosen.timestamp) / 1000 > maxAgeS) return 'OLD_READING';
   return null;
+}
+
+// ── Live display ────────────────────────────────────────────────────────────
+
+/** A reading delivered this old, or not updated for this long while tracking, is not current. */
+export const DISPLAY_STALE_MS = 60000;
+/** A real GPS fix; Wi-Fi / cell estimates are usually worse than this. */
+export const PRECISE_M = 20;
+
+/**
+ * Display state of the live reading on the employee dashboard. Guidance only:
+ * a punch always takes new readings, and the server (record_punch) checks
+ * accuracy, age and the geofence again. Accuracy is never added to or
+ * subtracted from the distance, and an approximate reading is never "inside".
+ *
+ * key: verified | approximate | slow (no new reading: signal lost) | improving
+ *      | low-accuracy | stale (delivered already old) | ready | outside
+ */
+export function classifyReading({
+  position, settings, os = 'android', watching = false, warmingUp = false,
+  verified = false, signalLost = false, nowMs = Date.now(),
+}) {
+  const { latitude, longitude, accuracy } = position.coords;
+  // Haversine distance between this reading and the saved office location.
+  const distance = distanceMeters(settings.latitude, settings.longitude, latitude, longitude);
+  const inside = distance <= settings.radius_m;
+  const accurate = accuracy <= settings.max_accuracy_m;
+  const approximate = isApproximate(accuracy);
+  const receivedAt = position.receivedAt ?? position.timestamp;
+  // Already old when the phone delivered it (OS cache, approximate location, sleeping GPS).
+  const stale = receivedAt - position.timestamp > DISPLAY_STALE_MS;
+  // Tracking is on, the phone reported a timeout / error and sent nothing new for a while.
+  const lost = watching && signalLost && nowMs - receivedAt > DISPLAY_STALE_MS;
+  let key;
+  if (verified) key = 'verified'; // the reading the server accepted for the last punch
+  else if (approximate) key = 'approximate'; // ±1 km or worse: the distance means nothing
+  else if (lost) key = 'slow';
+  else if (!accurate) key = watching && warmingUp ? 'improving' : 'low-accuracy';
+  else if (accuracy > PRECISE_M && watching && warmingUp) key = 'improving'; // waiting for a GPS fix
+  else if (stale) key = 'stale';
+  else key = inside ? 'ready' : 'outside';
+  return {
+    key, distance, accuracy, inside, accurate, approximate, stale, receivedAt,
+    approximateCause: approximateCause(accuracy, os),
+    band: accuracyBand(accuracy),
+    // Would this reading pass the server's checks right now? (The server decides at punch time.)
+    acceptable: key === 'ready',
+  };
+}
+
+// ── Approximate-location memory ─────────────────────────────────────────────
+// A phone with only approximate-location permission sometimes returns no
+// reading at all (timeout). When it recently sent a ±2000 m reading, that is
+// almost certainly the cause, so the precise-location steps are shown instead
+// of "move near a window".
+const APPROX_KEY = 'pq_geo_approximate_at';
+const APPROX_MEMORY_MS = 7 * 24 * 3600 * 1000;
+
+function storage() {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null; // blocked storage (privacy settings)
+  }
+}
+
+/** Remembers an approximate-permission reading (±2000 m); a precise reading (±100 m or better) clears it. */
+export function noteReadingAccuracy(accuracy, now = Date.now()) {
+  const s = storage();
+  if (!s || !(Number(accuracy) > 0)) return;
+  try {
+    if (accuracy >= ANDROID_APPROXIMATE_M) s.setItem(APPROX_KEY, String(now));
+    else if (accuracy <= 100) s.removeItem(APPROX_KEY);
+  } catch { /* storage full / private mode */ }
+}
+
+export function approximateSeenRecently(now = Date.now()) {
+  const s = storage();
+  if (!s) return false;
+  try {
+    const t = Number(s.getItem(APPROX_KEY));
+    return t > 0 && now - t <= APPROX_MEMORY_MS;
+  } catch {
+    return false;
+  }
 }
 
 /** Single best position (used by the admin "use my current location" button). */

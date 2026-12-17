@@ -4,8 +4,8 @@
 // Purely informational: it never affects whether a punch is accepted — the
 // database function record_punch alone decides that.
 import { supabase } from './supabase';
-import { distanceMeters } from './geo';
-import { detectPlatform } from './locationHelp';
+import { approximateCause, approximateSeenRecently, distanceMeters } from './geo';
+import { detectPlatform, deviceDetails } from './locationHelp';
 
 let unavailable = false; // migration not installed yet → stop trying
 
@@ -13,7 +13,8 @@ const num = (v, digits) => (Number.isFinite(v) ? (digits == null ? v : Number(v.
 const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
 
 export function buildGpsDiagnostics({ action, verified, error, settings, permission, resultCode, offsetMs = 0 }) {
-  const platform = detectPlatform();
+  const device = deviceDetails();
+  const platform = detectPlatform(undefined, device);
   const chosen = verified?.chosen ?? null;
   const readings = (verified?.readings ?? error?.readings ?? []).slice(-20).map((r) => ({
     lat: num(r.latitude),
@@ -58,6 +59,11 @@ export function buildGpsDiagnostics({ action, verified, error, settings, permiss
       screen: typeof screen !== 'undefined' ? `${screen.width}x${screen.height}@${window.devicePixelRatio ?? 1}` : null,
       ua_platform: nav.userAgentData?.platform ?? null,
       ua_mobile: nav.userAgentData?.mobile ?? null,
+      // Real OS version and model (the user agent says "Android 10; K" on every Android phone).
+      os_version: device?.version ?? null,
+      model: device?.model ?? null,
+      approximate_cause: chosen ? approximateCause(chosen.accuracy, platform.os) : null,
+      approximate_seen_recently: approximateSeenRecently(),
     },
   };
 }

@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ListChecks, MapPinOff, ShieldOff, TriangleAlert } from 'lucide-react';
-import { locationHelp } from '../../lib/locationHelp';
+import { detectPlatform, deviceDetails, loadDeviceDetails, locationHelp } from '../../lib/locationHelp';
 
 const TONES = {
   approximate: { box: 'bg-rose-50 ring-rose-200/80', title: 'text-rose-900', body: 'text-rose-900/80', step: 'text-rose-950', label: 'text-rose-700', icon: MapPinOff, iconTone: 'text-rose-600' },
@@ -10,7 +10,12 @@ const TONES = {
 
 /** Explains a location problem and lists the exact steps for this phone and browser. */
 export function LocationHelp({ issue, className = '' }) {
-  const help = useMemo(() => locationHelp(issue), [issue]);
+  // Real Android version (when the browser offers it) decides whether "Use precise location" exists.
+  const [device, setDevice] = useState(deviceDetails);
+  useEffect(() => {
+    if (!device) loadDeviceDetails().then((d) => { if (d) setDevice(d); });
+  }, [device]);
+  const help = useMemo(() => locationHelp(issue, detectPlatform(undefined, device)), [issue, device]);
   if (!help) return null;
   const t = TONES[issue] ?? TONES.default;
   const Icon = t.icon;

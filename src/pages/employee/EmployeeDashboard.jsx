@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlarmClock, ArrowRight, CalendarCheck2, CalendarX2, CheckCircle2, Clock3, ExternalLink, Fingerprint, Hourglass,
+  AlarmClock, ArrowRight, CalendarCheck2, CalendarX2, Camera, CheckCircle2, ChevronDown, Clock3, ExternalLink, Fingerprint, Hourglass,
   Loader2, LocateFixed, LogIn, LogOut, MapPinOff, Navigation, PartyPopper, RefreshCw, ShieldAlert, ShieldCheck,
   Timer, TriangleAlert,
 } from 'lucide-react';
@@ -19,12 +19,20 @@ import { Alert, ErrorState, PageLoader } from '../../components/ui/Feedback';
 import { Avatar, StatCard } from '../../components/ui/Layout';
 import { GeofenceRadar } from '../../components/attendance/GeofenceRadar';
 import { LocationHelp } from '../../components/attendance/LocationHelp';
+import { PhotoAttendanceModal } from '../../components/attendance/PhotoAttendanceModal';
+import { PhotoRequestsCard } from '../../components/attendance/PhotoRequestsCard';
 import { DayRow } from '../../components/attendance/StatusBadges';
 import { buildMonthDays, dayStatus, holidayMapOf, joinDateKey, liveWorkMinutes, summarizeDays } from '../../lib/attendance';
-import { accuracyBand, distanceMeters, formatDistance, isApproximate, mapsUrl, readingVerdict } from '../../lib/geo';
+import {
+  accuracyBand, approximateCause, approximateSeenRecently, classifyReading, distanceMeters, formatDistance, GeoError, isApproximate,
+  mapsUrl, PRECISE_M, readingVerdict,
+} from '../../lib/geo';
 import { buildGpsDiagnostics, logGpsDiagnostics } from '../../lib/gpsDiagnostics';
-import { detectPlatform } from '../../lib/locationHelp';
+import { detectPlatform, deviceDetails, loadDeviceDetails } from '../../lib/locationHelp';
 import { errorMessage } from '../../lib/errors';
+import {
+  fallbackReasonForGeoError, fallbackReasonForReading, fallbackReasonForServer, GPS_FAILURE_MESSAGE, gpsEvidence, photoRequestState,
+} from '../../lib/photoAttendance';
 import {
   addDays, formatClockTime, formatDuration, formatLongDate, formatTime, greetingFor, monthLabel, monthRange,
 } from '../../lib/time';
@@ -69,9 +77,6 @@ function ReadingAge({ timestamp }) {
 }
 
 // ── Location state ────────────────────────────────────────────────────────
-const STALE_READING_MS = 60000;
-/** A real GPS fix; Wi-Fi / cell estimates are usually worse than this. */
-const PRECISE_M = 20;
 const PLATFORM = detectPlatform();
 
 function useLocationState(geo, settings, verifiedPos) {
@@ -87,23 +92,16 @@ function useLocationState(geo, settings, verifiedPos) {
       return { key: 'idle' };
     }
     if (!settings) return { key: 'locating' };
-    // Haversine distance between this reading and the saved office location.
-    // Accuracy is shown separately and never added to / subtracted from it.
-    const distance = distanceMeters(settings.latitude, settings.longitude, pos.coords.latitude, pos.coords.longitude);
-    const accuracy = pos.coords.accuracy;
-    const inside = distance <= settings.radius_m;
-    const accurate = accuracy <= settings.max_accuracy_m;
-    const approximate = isApproximate(accuracy);
-    // Age of the fix when the phone delivered it: approximate / sleeping GPS returns minutes-old positions.
-    const stale = (pos.receivedAt ?? pos.timestamp) - pos.timestamp > STALE_READING_MS;
-    let key;
-    if (pos === verifiedPos) key = 'verified'; // the reading the server accepted for the last punch
-    else if (approximate) key = 'approximate'; // ±1 km or worse: the distance means nothing
-    else if (!accurate) key = geo.watching && geo.warmingUp ? 'improving' : 'low-accuracy';
-    else if (accuracy > PRECISE_M && geo.watching && geo.warmingUp) key = 'improving'; // waiting for a GPS fix
-    else if (stale) key = 'stale';
-    else key = inside ? 'ready' : 'outside';
-    return { key, distance, accuracy, inside, accurate, approximate, stale, band: accuracyBand(accuracy) };
+    return classifyReading({
+      position: pos,
+      settings,
+      os: PLATFORM.os,
+      watching: geo.watching,
+      warmingUp: geo.warmingUp,
+      verified: pos === verifiedPos,
+      // A timeout / unavailable error after a reading: tracking is on but nothing new arrives.
+      signalLost: Boolean(geo.error),
+    });
   }, [geo.support, geo.permission, geo.position, geo.error, geo.watching, geo.warmingUp, settings, verifiedPos]);
 }
 
@@ -111,7 +109,11 @@ function useLocationState(geo, settings, verifiedPos) {
 function helpIssueFor(loc) {
   const problem = ['denied', 'unavailable', 'unsupported', 'error', 'slow', 'approximate', 'low-accuracy'].includes(loc.key);
   if (problem && PLATFORM.inApp) return 'inapp';
-  return { approximate: 'approximate', stale: 'cached', 'low-accuracy': 'weak', slow: 'weak', denied: 'denied', unavailable: 'off' }[loc.key] ?? null;
+  if (loc.key === 'approximate') return loc.approximateCause === 'network' ? 'network' : 'approximate';
+  // No reading at all, but this phone recently sent only an approximate (±2000 m)
+  // location: that is almost certainly the reason, not a weak signal.
+  if (loc.key === 'slow' && loc.distance == null && approximateSeenRecently()) return 'approximate';
+  return { stale: 'cached', 'low-accuracy': 'weak', slow: 'weak', denied: 'denied', unavailable: 'off' }[loc.key] ?? null;
 }
 
 /**
@@ -124,6 +126,12 @@ function readingProblem(verified, settings) {
   if (!code) return null;
   const acc = Math.round(verified.chosen?.accuracy ?? 0);
   if (code === 'APPROXIMATE') {
+    if (approximateCause(verified.chosen?.accuracy, PLATFORM.os) === 'network') {
+      return {
+        code, title: 'GPS not in use',
+        message: `Your phone estimated its location from mobile towers / Wi-Fi only (±${acc} m), so attendance cannot be verified. Turn on Location and "Google Location Accuracy", move near a window — see “How to fix” under Live location — then try again.`,
+      };
+    }
     return {
       code, title: 'Precise location needed',
       message: `Your phone shared only an approximate location (±${acc} m), so attendance cannot be verified. Turn on precise location for ${PLATFORM.browserName} — see “How to fix” under Live location — then try again.`,
@@ -211,6 +219,7 @@ const PUNCH_STYLES = {
   in: { label: 'Punch In', sub: 'Tap to verify & punch', grad: 'from-emerald-400 via-emerald-500 to-emerald-600', ring: '#34d399', glow: 'shadow-[0_20px_50px_-12px_rgb(16_185_129/0.75)]', icon: Fingerprint },
   out: { label: 'Punch Out', sub: 'Tap to end your day', grad: 'from-rose-400 via-rose-500 to-rose-600', ring: '#fb7185', glow: 'shadow-[0_20px_50px_-12px_rgb(244_63_94/0.7)]', icon: Fingerprint },
   done: { label: 'Day complete', sub: 'See you tomorrow', grad: 'from-brand-400 via-brand-500 to-brand-600', ring: '#3fc3bf', glow: 'shadow-[0_20px_50px_-12px_rgb(43_176_174/0.7)]', icon: CheckCircle2 },
+  pending: { label: 'Awaiting approval', sub: 'Photo request sent', grad: 'from-amber-400 via-amber-500 to-amber-600', ring: '#fbbf24', glow: 'shadow-[0_20px_50px_-12px_rgb(245_158_11/0.7)]', icon: Hourglass },
 };
 
 function PunchButton({ mode, loading, disabled, progress, onClick, statusText }) {
@@ -218,7 +227,8 @@ function PunchButton({ mode, loading, disabled, progress, onClick, statusText })
   const Icon = s.icon;
   const r = 94;
   const circumference = 2 * Math.PI * r;
-  const active = !disabled && !loading && mode !== 'done';
+  const finished = mode === 'done' || mode === 'pending';
+  const active = !disabled && !loading && !finished;
   return (
     <div className="relative mx-auto flex size-[216px] items-center justify-center sm:size-[236px]">
       <svg className="absolute inset-0 size-full -rotate-90" viewBox="0 0 200 200" aria-hidden="true">
@@ -239,10 +249,10 @@ function PunchButton({ mode, loading, disabled, progress, onClick, statusText })
       <button
         type="button"
         onClick={onClick}
-        disabled={disabled || loading || mode === 'done'}
+        disabled={disabled || loading || finished}
         className={`relative flex size-[168px] flex-col items-center justify-center rounded-full bg-linear-to-br ${s.grad} text-white ring-8 ring-white/10 transition duration-200 sm:size-[184px] ${s.glow} ${
           active ? 'hover:scale-[1.03] active:scale-95' : ''
-        } disabled:cursor-not-allowed ${disabled && mode !== 'done' ? 'opacity-50 saturate-50' : ''}`}
+        } disabled:cursor-not-allowed ${disabled && !finished ? 'opacity-50 saturate-50' : ''}`}
       >
         {loading ? <Loader2 className="size-10 animate-spin" /> : <Icon className="size-11" strokeWidth={1.75} />}
         <span className="mt-2 font-display text-xl font-extrabold tracking-tight">{loading ? 'Verifying…' : s.label}</span>
@@ -253,21 +263,26 @@ function PunchButton({ mode, loading, disabled, progress, onClick, statusText })
 }
 
 // ── Cards ─────────────────────────────────────────────────────────────────
-function HeroCard({ record, settings, loc, punching, check, permission, onPunch, lastResult, todayInfo }) {
+function HeroCard({ record, settings, loc, punching, check, permission, onPunch, lastResult, todayInfo, photo, onPhoto }) {
   const now = useNow(30000);
   const punchedIn = Boolean(record?.punch_in_at);
   const punchedOut = Boolean(record?.punch_out_at);
   const gpsBlocked = loc.key === 'denied' || loc.key === 'unsupported';
-  const mode = !punchedIn ? 'in' : !punchedOut ? 'out' : 'done';
+  // A pending photo request counts as "sent": the next step waits for the administrator.
+  const mode = photo.awaitingOut ? 'pending' : !punchedIn && !photo.awaitingIn ? 'in' : !punchedOut ? 'out' : 'done';
   const shiftMinutes = Math.max(60, toMinutes(settings?.work_end_time) - toMinutes(settings?.work_start_time));
   const worked = liveWorkMinutes(record, now) ?? 0;
 
-  const status = !punchedIn ? { label: 'Not punched in', tone: 'glass' } : !punchedOut ? { label: 'Working', tone: 'glass' } : { label: 'Completed', tone: 'glass' };
+  const status = photo.awaitingOut || photo.awaitingIn
+    ? { label: 'Approval pending', tone: 'glass' }
+    : !punchedIn ? { label: 'Not punched in', tone: 'glass' } : !punchedOut ? { label: 'Working', tone: 'glass' } : { label: 'Completed', tone: 'glass' };
 
   let helper;
   if (punching && check) helper = <CheckStatus check={check} settings={settings} permission={permission} />;
   else if (mode === 'done') helper = <>Attendance for today is complete. Total working time: <b className="text-white">{formatDuration(record.work_minutes)}</b>.</>;
-  else if (gpsBlocked) helper = 'Turn on location access to punch.';
+  else if (mode === 'pending') helper = 'Your Punch Out photo request was sent. The administrator will review it.';
+  else if (photo.awaitingIn) helper = <>Your Punch In photo request is <b className="text-white">waiting for administrator approval</b>. When you leave, tap Punch Out — it is sent as a photo request too.</>;
+  else if (gpsBlocked) helper = 'Location access is off. Turn it on to punch with GPS — or tap the button to send a live photo for administrator approval.';
   else if (loc.key === 'ready') helper = <>You’re inside the office radius · <b className="text-white">{formatDistance(loc.distance)}</b> from office · ±{Math.round(loc.accuracy)} m</>;
   else if (loc.key === 'verified') helper = <>Location verified · <b className="text-white">{formatDistance(loc.distance)}</b> from office · ±{Math.round(loc.accuracy)} m</>;
   else if (loc.key === 'outside') helper = <>You’re <b className="text-white">{formatDistance(loc.distance)}</b> from the office. Attendance is allowed only within {settings?.radius_m} m.</>;
@@ -276,6 +291,7 @@ function HeroCard({ record, settings, loc, punching, check, permission, onPunch,
   else if (loc.key === 'requesting') helper = 'Requesting location permission… Tap “Allow” when your browser asks.';
   else if (loc.key === 'slow') helper = 'GPS signal weak — still searching. Move to an open area or near a window.';
   else if (loc.key === 'unavailable') helper = 'Location unavailable. Turn on Location / GPS on your phone, then try again.';
+  else if (loc.key === 'approximate' && loc.approximateCause === 'network') helper = <>Your phone is <b className="text-white">not using GPS</b> right now (±{Math.round(loc.accuracy)} m). See the steps under Live location.</>;
   else if (loc.key === 'approximate') helper = <>Your phone is sharing only an <b className="text-white">approximate location</b> (±{Math.round(loc.accuracy)} m). Turn on precise location — see steps below.</>;
   else if (loc.key === 'stale') helper = 'Your phone returned an old location. Tap Refresh to get a fresh one.';
   else if (loc.key === 'locating') helper = 'Detecting GPS…';
@@ -295,7 +311,7 @@ function HeroCard({ record, settings, loc, punching, check, permission, onPunch,
         <PunchButton
           mode={mode}
           loading={Boolean(punching)}
-          disabled={gpsBlocked}
+          disabled={false}
           progress={punchedIn ? worked / shiftMinutes : 0}
           onClick={() => onPunch(mode)}
           statusText={check ? CHECK_LABELS[checkStep(check, permission)] : null}
@@ -310,7 +326,18 @@ function HeroCard({ record, settings, loc, punching, check, permission, onPunch,
         </div>
       )}
 
-      {lastResult && !lastResult.ok && (
+      {lastResult && !lastResult.ok && lastResult.photo && (
+        <div role="alert" className="relative mt-4 flex items-start gap-2.5 rounded-2xl bg-amber-400/15 px-4 py-3 text-[13px] text-amber-50 ring-1 ring-amber-300/30">
+          <Camera className="mt-0.5 size-4 shrink-0 text-amber-300" />
+          <div>
+            <p className="font-semibold text-white">{GPS_FAILURE_MESSAGE}</p>
+            <p className="mt-0.5">{lastResult.message}</p>
+            <Button size="sm" variant="accent" icon={Camera} className="mt-3" onClick={onPhoto}>Take live photo</Button>
+          </div>
+        </div>
+      )}
+
+      {lastResult && !lastResult.ok && !lastResult.photo && (
         <div role="alert" className="relative mt-4 flex items-start gap-2.5 rounded-2xl bg-rose-500/15 px-4 py-3 text-[13px] text-rose-100 ring-1 ring-rose-300/30">
           <MapPinOff className="mt-0.5 size-4 shrink-0 text-rose-300" />
           <div>
@@ -322,8 +349,8 @@ function HeroCard({ record, settings, loc, punching, check, permission, onPunch,
 
       <div className="relative mt-6 grid grid-cols-3 gap-2 sm:gap-3">
         {[
-          { label: 'Punch In', icon: LogIn, value: formatTime(record?.punch_in_at), note: record?.is_late ? 'Late' : null },
-          { label: 'Punch Out', icon: LogOut, value: formatTime(record?.punch_out_at) },
+          { label: 'Punch In', icon: LogIn, value: formatTime(record?.punch_in_at ?? photo.pendingIn?.requested_at), note: photo.awaitingIn ? 'Awaiting approval' : record?.is_late ? 'Late' : null },
+          { label: 'Punch Out', icon: LogOut, value: formatTime(record?.punch_out_at ?? (photo.awaitingOut ? photo.pendingOut.requested_at : null)), note: photo.awaitingOut ? 'Awaiting approval' : null },
           { label: 'Worked', icon: Timer, value: <LiveWorked record={record} /> },
         ].map((t) => (
           <div key={t.label} className="rounded-2xl bg-white/[0.07] px-3 py-3 ring-1 ring-white/10 sm:px-4">
@@ -382,7 +409,7 @@ function LocationCard({ geo, settings, loc }) {
                 )}
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Button variant="soft" size="xs" icon={RefreshCw} onClick={geo.start}>{geo.watching ? 'Refresh' : 'Check again'}</Button>
+                <Button variant="soft" size="xs" icon={RefreshCw} onClick={() => geo.start()}>{geo.watching ? 'Refresh' : 'Check again'}</Button>
                 <a
                   href={mapsUrl(pos.coords.latitude, pos.coords.longitude)}
                   target="_blank"
@@ -396,7 +423,7 @@ function LocationCard({ geo, settings, loc }) {
           ) : loc.key === 'idle' ? (
             <>
               <p className="text-sm text-slate-600">We need your location to confirm you are within {radius} m of the office.</p>
-              <Button size="sm" icon={LocateFixed} onClick={geo.start} className="mt-3">Turn on location</Button>
+              <Button size="sm" icon={LocateFixed} onClick={() => geo.start()} className="mt-3">Turn on location</Button>
             </>
           ) : loc.key === 'requesting' || loc.key === 'locating' ? (
             <div role="status">
@@ -413,7 +440,7 @@ function LocationCard({ geo, settings, loc }) {
                 <Loader2 className="size-4 animate-spin text-amber-500" /> Still searching for GPS…
               </p>
               <p className="mt-1 text-xs text-slate-500">This is taking longer than usual. Move to an open area or near a window.</p>
-              <Button variant="soft" size="xs" icon={RefreshCw} onClick={geo.start} className="mt-3">Try again</Button>
+              <Button variant="soft" size="xs" icon={RefreshCw} onClick={() => geo.start()} className="mt-3">Try again</Button>
             </div>
           ) : (
             <p className="text-sm font-medium text-rose-600">Location is not available.</p>
@@ -435,11 +462,92 @@ function LocationCard({ geo, settings, loc }) {
             <Button variant="secondary" size="sm" icon={RefreshCw} onClick={() => window.location.reload()}>Reload page</Button>
           )}
           {(loc.key === 'unavailable' || loc.key === 'error') && (
-            <Button variant="secondary" size="sm" icon={RefreshCw} onClick={geo.start}>Try again</Button>
+            <Button variant="secondary" size="sm" icon={RefreshCw} onClick={() => geo.start()}>Try again</Button>
           )}
         </div>
       )}
+      <LocationDetails geo={geo} settings={settings} loc={loc} />
     </Card>
+  );
+}
+
+// ── Location details (diagnostics) ────────────────────────────────────────
+const STATUS_TEXT = {
+  ready: 'Reliable', outside: 'Reliable', verified: 'Verified at your last punch',
+  improving: 'Improving — waiting for a GPS fix', 'low-accuracy': 'Weak GPS signal', slow: 'No new reading — GPS signal lost',
+  approximate: 'Approximate only — not precise', stale: 'Old (cached) reading',
+  locating: 'Detecting…', requesting: 'Waiting for permission', idle: 'Location off', denied: 'Permission denied',
+  unavailable: 'Location unavailable', unsupported: 'Not supported in this browser', error: 'Location error',
+};
+const PERMISSION_TEXT = {
+  granted: 'Allowed', prompt: 'Not decided yet (the browser will ask)', denied: 'Blocked',
+  unknown: 'Unknown (this browser does not report it)',
+};
+const APPROX_TEXT = {
+  permission: (acc, app) => `${app} received only an approximate position (±${acc} m) from the phone. The real location can be anywhere in an area about ${Math.max(1, Math.round((acc * 2) / 1000))} km wide, so the distance to the office cannot be measured and attendance cannot be verified. A website cannot switch the phone to precise location: it has to be turned on in the phone settings (steps above).`,
+  network: (acc) => `This position (±${acc} m) was estimated from mobile towers / Wi-Fi without GPS, so the distance to the office cannot be measured.`,
+  computer: (acc) => `Computers usually know only a Wi-Fi / IP based position (±${acc} m). Punch from your phone with Location on.`,
+};
+const clockIST = (ms) => new Date(ms).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+function attendanceVerdict(loc, settings, hasReading) {
+  if (loc.key === 'verified') return 'Yes — accepted at your last punch';
+  if (loc.acceptable) return 'Yes — the server checks again when you punch';
+  if (!hasReading) return 'No — no location reading yet';
+  if (loc.approximate || !loc.accurate) return `No — accuracy ±${Math.round(loc.accuracy)} m; ±${settings.max_accuracy_m} m or better is needed`;
+  if (loc.key === 'outside') return `No — outside the ${settings.radius_m} m office zone`;
+  if (loc.key === 'stale') return 'No — the reading is old';
+  if (loc.key === 'slow') return 'No — no new reading from the phone';
+  return 'Not yet — waiting for a precise GPS fix';
+}
+
+/** Raw values of the live reading, so the employee (or whoever helps them) sees exactly what the phone reports. */
+function LocationDetails({ geo, settings, loc }) {
+  const [device, setDevice] = useState(deviceDetails);
+  useEffect(() => {
+    if (!device) loadDeviceDetails().then((d) => { if (d) setDevice(d); });
+  }, [device]);
+  const platform = detectPlatform(undefined, device);
+  const pos = geo.position;
+  const hasReading = Boolean(pos && loc.distance != null);
+  const reliable = hasReading && loc.accurate && !loc.approximate;
+  const ageS = hasReading ? Math.max(0, Math.round(((pos.receivedAt ?? pos.timestamp) - pos.timestamp) / 1000)) : null;
+  const rows = [
+    ['Location status', STATUS_TEXT[loc.key] ?? '—'],
+    ['Geofence status', !hasReading ? '—' : reliable ? (loc.inside ? 'Inside office zone' : 'Outside office zone') : 'Unknown — accuracy too low'],
+    ['OK for attendance', attendanceVerdict(loc, settings, hasReading)],
+    ['GPS accuracy', hasReading ? `±${Math.round(loc.accuracy)} m (${loc.band.label})` : '—'],
+    ['Distance from office', !hasReading ? '—' : loc.approximate ? 'Can’t measure — accuracy too low' : formatDistance(loc.distance)],
+    ['Latitude', hasReading ? pos.coords.latitude.toFixed(6) : '—'],
+    ['Longitude', hasReading ? pos.coords.longitude.toFixed(6) : '—'],
+    ['Location time', hasReading ? <>{clockIST(pos.timestamp)} · <ReadingAge timestamp={pos.timestamp} /></> : '—'],
+    ['Age when received', hasReading ? `${ageS} s${loc.stale ? ' (cached, not a fresh fix)' : ''}` : '—'],
+    ['Location permission', PERMISSION_TEXT[geo.permission] ?? geo.permission],
+    ['Browser', platform.label],
+    ['Device', [platform.osLabel, platform.model].filter(Boolean).join(' · ')],
+    ['Internet', typeof navigator !== 'undefined' && navigator.onLine === false ? 'Offline — punching needs internet' : 'Online'],
+  ];
+  const approxText = hasReading && loc.approximate ? APPROX_TEXT[loc.approximateCause]?.(Math.round(loc.accuracy), platform.browserName) : null;
+
+  return (
+    <details className="group border-t border-slate-100">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-slate-500 transition hover:text-navy-900 sm:px-5 [&::-webkit-details-marker]:hidden">
+        Location details
+        <ChevronDown className="size-4 transition group-open:rotate-180" />
+      </summary>
+      <div className="px-4 pb-4 sm:px-5">
+        <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-xs">
+          {rows.flatMap(([k, v]) => [
+            <dt key={`${k}-k`} className="text-slate-400">{k}</dt>,
+            <dd key={`${k}-v`} className="font-medium break-words text-slate-700 tabular-nums">{v}</dd>,
+          ])}
+        </dl>
+        {approxText && (
+          <p className="mt-3 rounded-xl bg-rose-50 p-3 text-xs leading-relaxed text-rose-900 ring-1 ring-rose-200/80">{approxText}</p>
+        )}
+        <p className="mt-3 text-[11px] text-slate-400">The server checks location, accuracy and time again on every punch.</p>
+      </div>
+    </details>
   );
 }
 
@@ -501,6 +609,8 @@ export default function EmployeeDashboard() {
   const [confirmOut, setConfirmOut] = useState(false);
   const [check, setCheck] = useState(null); // live progress of a punch's location check
   const [verifiedPos, setVerifiedPos] = useState(null); // reading accepted by the server
+  const [requests, setRequests] = useState([]); // photo attendance requests (GPS-failed fallback)
+  const [photoFlow, setPhotoFlow] = useState(null); // open camera: { action, reason, detail, evidence, key }
 
   const load = useCallback(async () => {
     const { start, end } = monthRange(monthKey);
@@ -531,14 +641,94 @@ export default function EmployeeDashboard() {
     reload();
   }, [reload]);
 
+  // Photo attendance requests of the last 30 days. Optional: the dashboard
+  // keeps working without them (e.g. if the database update is not installed).
+  const loadRequests = useCallback(async () => {
+    const { data, error: err } = await supabase
+      .from('attendance_requests')
+      .select('id, action, attendance_date, requested_at, status, failure_reason, decided_by_name, decided_at, decision_reason')
+      .eq('employee_id', employee.id)
+      .gte('attendance_date', addDays(today, -30))
+      .order('requested_at', { ascending: false })
+      .limit(20);
+    if (!err) setRequests(data ?? []);
+  }, [employee.id, today]);
+
+  useEffect(() => {
+    loadRequests();
+  }, [loadRequests]);
+
+  // Live: the administrator's decision (and the punch an approval adds) shows up without a reload.
+  useEffect(() => {
+    const channel = supabase
+      .channel(`photo-requests-${Math.random().toString(36).slice(2, 8)}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_requests', filter: `employee_id=eq.${employee.id}` }, (payload) => {
+        loadRequests();
+        if (payload.new?.status === 'approved') load().catch(() => {});
+      })
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [employee.id, loadRequests, load]);
+
+  // Fallback while a request is pending: check again every minute and when the app comes back.
+  const hasPending = requests.some((r) => r.status === 'pending');
+  useEffect(() => {
+    if (!hasPending) return undefined;
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      loadRequests();
+      load().catch(() => {});
+    };
+    const timer = setInterval(refresh, 60000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [hasPending, loadRequests, load]);
+
   const todayRecord = records.find((r) => r.attendance_date === today) ?? null;
+  const photo = photoRequestState(todayRecord, requests, today);
 
   // Live tracking runs while a punch is still due today and ends once the day is complete.
-  const geo = useGeolocation({ autoStart: status !== 'error' && !todayRecord?.punch_out_at });
+  const geo = useGeolocation({ autoStart: status !== 'error' && !todayRecord?.punch_out_at && !photo.awaitingOut });
   const loc = useLocationState(geo, settings, verifiedPos);
+
+  /**
+   * GPS verification failed: open the front camera for a photo attendance
+   * request (sent as PENDING; recorded only if an administrator approves).
+   * Not used when the location was verified but is outside the office.
+   */
+  const openPhotoFallback = (action, reason, detail, evidence) => {
+    const flow = { action, reason, detail, evidence, key: Date.now() };
+    setPhotoFlow(flow);
+    if (reason !== 'PUNCH_IN_PENDING') setLastResult({ ok: false, photo: flow, message: detail });
+  };
+
+  const onPhotoSubmitted = (request, message) => {
+    setPhotoFlow(null);
+    setLastResult(null);
+    if (request) setRequests((list) => [request, ...list.filter((r) => r.id !== request.id)]);
+    loadRequests();
+    toast.success(message || 'Your request was sent for approval.', { title: 'Sent for approval' });
+  };
 
   const doPunch = async (action) => {
     setConfirmOut(false);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const message = 'No internet connection. Turn on mobile data or Wi-Fi and try again — attendance is verified on the server.';
+      setLastResult({ ok: false, message });
+      toast.error(message, { title: 'You are offline' });
+      return;
+    }
+    if (action === 'out' && !todayRecord?.punch_in_at && photo.awaitingIn) {
+      // Punch In is still waiting for approval, so record_punch has nothing to close:
+      // Punch Out goes to the administrator as a photo request as well.
+      openPhotoFallback('out', 'PUNCH_IN_PENDING', 'Punch In photo request still waiting for approval.', gpsEvidence({ position: geo.position }));
+      return;
+    }
     setPunching(action);
     setLastResult(null);
 
@@ -563,9 +753,9 @@ export default function EmployeeDashboard() {
       });
       const problem = readingProblem(verified, settings);
       if (problem) {
+        // Accuracy / freshness not good enough: no GPS retry loop, the live photo is offered instead.
         resultCode = `CLIENT_${problem.code}`;
-        setLastResult({ ok: false, code: problem.code, message: problem.message });
-        toast.error(problem.message, { title: problem.title });
+        openPhotoFallback(action, fallbackReasonForReading(problem.code) ?? 'NO_LOCATION', problem.message, gpsEvidence({ verified }));
         return;
       }
       setCheck((c) => ({ ...c, phase: 'verifying' }));
@@ -594,22 +784,33 @@ export default function EmployeeDashboard() {
           { title: data.message },
         );
       } else {
-        toast.error(punchFailureMessage(data, verified), { title: 'Punch rejected' });
+        // The server could not complete the geofence check (accuracy / age / invalid reading):
+        // photo fallback. OUTSIDE_RADIUS and the other refusals stay as they are.
+        const fallback = fallbackReasonForServer(data?.code);
+        if (fallback) openPhotoFallback(action, fallback, punchFailureMessage(data, verified), gpsEvidence({ verified }));
+        else toast.error(punchFailureMessage(data, verified), { title: 'Punch rejected' });
         if (['ALREADY_PUNCHED_IN', 'ALREADY_PUNCHED_OUT', 'NOT_PUNCHED_IN'].includes(data?.code)) load().catch(() => {});
       }
     } catch (err) {
       clientError = err;
       resultCode = `CLIENT_${String(err?.code ?? 'ERROR').toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`.slice(0, 40);
-      const message = errorMessage(err);
-      setLastResult({ ok: false, message });
-      toast.error(message, { title: 'Could not punch' });
+      // No location at all (denied, off, no signal, unsupported): photo fallback.
+      // Network / server errors are not GPS failures and are shown as before.
+      const fallback = err instanceof GeoError ? fallbackReasonForGeoError(err.code) : null;
+      if (fallback) {
+        openPhotoFallback(action, fallback, errorMessage(err), gpsEvidence({ error: err, position: geo.position }));
+      } else {
+        const message = errorMessage(err);
+        setLastResult({ ok: false, message });
+        toast.error(message, { title: 'Could not punch' });
+      }
     } finally {
       setPunching(null);
       setCheck(null);
       // Live tracking resumes while a punch is still due (after Punch In, so the
       // location is ready for Punch Out; after a failed attempt, to watch the
       // signal improve). It stops for the day once Punch Out is recorded.
-      if (clientError?.code !== 'PERMISSION_DENIED' && !(recorded && action === 'out')) geo.start();
+      if (clientError?.code !== 'PERMISSION_DENIED' && !(recorded && action === 'out')) geo.start({ keepPosition: true });
       // Temporary admin GPS diagnostics (never affects the punch result).
       try {
         const permission = verified ? 'granted' : clientError?.code === 'PERMISSION_DENIED' ? 'denied' : geo.permission;
@@ -683,11 +884,14 @@ export default function EmployeeDashboard() {
             onPunch={onPunch}
             lastResult={lastResult}
             todayInfo={todayInfo}
+            photo={photo}
+            onPhoto={() => lastResult?.photo && setPhotoFlow({ ...lastResult.photo, key: Date.now() })}
           />
         </div>
         <div className="space-y-5 sm:space-y-6 lg:col-span-5">
           <LocationCard geo={geo} settings={settings} loc={loc} />
           <ShiftCard record={todayRecord} settings={settings} />
+          <PhotoRequestsCard requests={requests} />
         </div>
       </div>
 
@@ -747,19 +951,38 @@ export default function EmployeeDashboard() {
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200/60">
             <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Punched in</p>
-            <p className="mt-1 font-display text-xl font-extrabold text-navy-950 tabular-nums">{formatTime(todayRecord?.punch_in_at)}</p>
+            <p className="mt-1 font-display text-xl font-extrabold text-navy-950 tabular-nums">{formatTime(todayRecord?.punch_in_at ?? photo.pendingIn?.requested_at)}</p>
+            {photo.awaitingIn && <p className="text-[11px] font-semibold text-amber-600">Awaiting approval</p>}
           </div>
           <div className="rounded-2xl bg-brand-50 p-4 ring-1 ring-brand-100">
             <p className="text-[11px] font-semibold tracking-wide text-brand-700 uppercase">Worked so far</p>
             <p className="mt-1 font-display text-xl font-extrabold text-navy-950"><LiveWorked record={todayRecord} /></p>
           </div>
         </div>
-        {loc.key !== 'ready' && loc.key !== 'locating' && (
+        {photo.awaitingIn ? (
+          <Alert tone="warning" icon={Camera} className="mt-4">
+            Your Punch In is still waiting for administrator approval, so Punch Out is sent as a live photo request too.
+          </Alert>
+        ) : loc.key !== 'ready' && loc.key !== 'locating' && (
           <Alert tone="warning" icon={TriangleAlert} className="mt-4">
             Your location will be checked again. Make sure you are within {settings.radius_m} m of the office.
           </Alert>
         )}
       </Modal>
+
+      {photoFlow && (
+        <PhotoAttendanceModal
+          key={photoFlow.key}
+          flow={photoFlow}
+          offsetMs={offsetMs}
+          onClose={() => setPhotoFlow(null)}
+          onSubmitted={onPhotoSubmitted}
+          onStale={() => {
+            loadRequests();
+            load().catch(() => {});
+          }}
+        />
+      )}
     </div>
   );
 }
