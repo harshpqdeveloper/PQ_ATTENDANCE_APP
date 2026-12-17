@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlarmClock, CheckCircle2, ExternalLink, ShieldAlert, XCircle } from 'lucide-react';
+import { AlarmClock, CheckCircle2, ExternalLink, Megaphone, ShieldAlert, XCircle } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { useOffice } from '../../context/OfficeContext';
 import { useToast } from '../../context/ToastContext';
-import { Card } from '../../components/ui/Card';
+import { Card, CardHeader } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
@@ -15,6 +15,7 @@ import { Avatar, EmployeeCell, Meta, MobileList, PageHeader, SegmentedControl, T
 import { errorMessage } from '../../lib/errors';
 import { formatDistance, mapsUrl } from '../../lib/geo';
 import { formatLateBy, ordinal } from '../../lib/latePunch';
+import { deliveryCounts, noticeDelivery } from '../../lib/notices';
 import { requestStatus } from '../../lib/photoAttendance';
 import { formatDateKey, formatDateTime, formatTime, monthLabel, shiftMonth } from '../../lib/time';
 
@@ -140,6 +141,78 @@ function Actions({ r, own, onDecide, stacked = false }) {
       <Button size="sm" variant="success" icon={CheckCircle2} onClick={() => onDecide(r, true)}>Approve</Button>
       <Button size="sm" variant="danger" icon={XCircle} onClick={() => onDecide(r, false)}>Reject</Button>
     </div>
+  );
+}
+
+// ── Notices sent to employees who used all late days of a month ─────────────
+// Shows who got the notice and whether it was seen / acknowledged on the
+// employee's dashboard. Hidden when there are none (or without the database update).
+function NoticesCard({ month }) {
+  const [rows, setRows] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    const run = () => {
+      supabase.rpc('admin_employee_notices', { p_month: month ? `${month}-01` : null }).then(({ data, error }) => {
+        if (active) setRows(error || !Array.isArray(data) ? null : data);
+      });
+    };
+    run();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') run();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [month]);
+
+  if (!rows?.length) return null;
+  const c = deliveryCounts(rows);
+  return (
+    <Card className="mt-5 sm:mt-6">
+      <CardHeader
+        title="Late allowance notices"
+        subtitle="Sent once to employees who used all 3 late days"
+        icon={Megaphone}
+        tone="amber"
+        actions={(
+          <>
+            <Badge tone="slate">{c.sent} sent</Badge>
+            <Badge tone="blue">{c.seen} seen</Badge>
+            <Badge tone="green">{c.acknowledged} acknowledged</Badge>
+          </>
+        )}
+      />
+      <ul className="divide-y divide-slate-100">
+        {rows.map((n) => {
+          const d = noticeDelivery(n);
+          return (
+            <li key={n.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <div className="flex min-w-0 items-center gap-3">
+                <Avatar name={n.employee_name} size="sm" />
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 font-semibold text-slate-900">
+                    <span className="truncate">{n.employee_name}</span>
+                    {!n.employee_active && <Badge tone="slate">Inactive</Badge>}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    <span className="font-mono">{n.employee_code}</span> · {monthLabel(String(n.notice_month).slice(0, 7))} · {n.late_days_at_send} late days when sent
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 sm:justify-end">
+                <Badge tone={d.tone} dot>{d.label}</Badge>
+                <span>Sent {formatDateTime(n.created_at)}</span>
+                {n.seen_at && <span>Seen {formatDateTime(n.seen_at)}</span>}
+                {n.acknowledged_at && <span>Acknowledged {formatDateTime(n.acknowledged_at)}</span>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
   );
 }
 
@@ -322,6 +395,8 @@ export default function LateApprovalsPage() {
           </>
         )}
       </Card>
+
+      <NoticesCard month={month} />
 
       {deciding && (
         <DecisionModal

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlarmClock, ArrowRight, Ban, CalendarCheck2, CalendarX2, Camera, CheckCircle2, ChevronDown, Clock3, ExternalLink, Fingerprint, Hourglass,
@@ -22,6 +22,7 @@ import { LocationHelp } from '../../components/attendance/LocationHelp';
 import { PhotoAttendanceModal } from '../../components/attendance/PhotoAttendanceModal';
 import { PhotoRequestsCard } from '../../components/attendance/PhotoRequestsCard';
 import { LateAllowanceCard } from '../../components/attendance/LateAllowanceCard';
+import { NoticeCard } from '../../components/attendance/NoticeCard';
 import { DayRow } from '../../components/attendance/StatusBadges';
 import { buildMonthDays, dayStatus, holidayMapOf, joinDateKey, liveWorkMinutes, summarizeDays } from '../../lib/attendance';
 import {
@@ -37,6 +38,7 @@ import {
 import {
   APPROVAL_REQUIRED_TITLE, decisionText, isLateCode, lateRequestState, takeUnseenDecisions,
 } from '../../lib/latePunch';
+import { noticeList, noticeToast } from '../../lib/notices';
 import {
   addDays, formatClockTime, formatDateKey, formatDuration, formatLongDate, formatTime, greetingFor, monthLabel, monthRange,
 } from '../../lib/time';
@@ -650,6 +652,9 @@ export default function EmployeeDashboard() {
   const [requests, setRequests] = useState([]); // photo attendance requests (GPS-failed fallback)
   const [photoFlow, setPhotoFlow] = useState(null); // open camera: { action, reason, detail, evidence, key }
   const [lateSummary, setLateSummary] = useState(null); // monthly late punch-in allowance (server)
+  const [notices, setNotices] = useState([]); // important notices (server), shown until acknowledged
+  const [ackNotice, setAckNotice] = useState(null); // id of the notice being acknowledged
+  const deliveredNotices = useRef(new Set()); // notices already announced in this session
 
   const load = useCallback(async () => {
     const { start, end } = monthRange(monthKey);
@@ -758,6 +763,47 @@ export default function EmployeeDashboard() {
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [hasPending, loadRequests, loadLate, load]);
+
+  // Important notices (e.g. all late punch-in allowances of the month used),
+  // shown at the top until the employee taps "I understand". The first time a
+  // notice appears, a toast is shown and the server records the delivery.
+  // Optional like the late summary: nothing is shown without the database update.
+  const loadNotices = useCallback(async () => {
+    const { data, error: err } = await supabase.rpc('my_notices');
+    if (!err) setNotices(noticeList(data));
+  }, []);
+
+  useEffect(() => {
+    loadNotices();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') loadNotices();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [loadNotices]);
+
+  const onNoticeSeen = useCallback((notice) => {
+    if (deliveredNotices.current.has(notice.id)) return;
+    deliveredNotices.current.add(notice.id);
+    const t = noticeToast(notice);
+    toast.warning(t.message, { title: t.title, duration: 12000 });
+    // If this fails, the delivery is recorded the next time the app opens.
+    supabase.rpc('mark_my_notice_seen', { p_notice_id: notice.id }).then(({ data, error: err }) => {
+      if (err || !data?.seen_at) return;
+      setNotices((list) => list.map((n) => (n.id === notice.id ? { ...n, seen_at: data.seen_at } : n)));
+    });
+  }, [toast]);
+
+  const acknowledgeNotice = useCallback(async (notice) => {
+    setAckNotice(notice.id);
+    const { error: err } = await supabase.rpc('acknowledge_my_notice', { p_notice_id: notice.id });
+    setAckNotice(null);
+    if (err) {
+      toast.error(errorMessage(err), { title: 'Could not save' });
+      return;
+    }
+    setNotices((list) => list.filter((n) => n.id !== notice.id));
+  }, [toast]);
 
   const todayRecord = records.find((r) => r.attendance_date === today) ?? null;
   const photo = photoRequestState(todayRecord, requests, today);
@@ -966,6 +1012,10 @@ export default function EmployeeDashboard() {
           </div>
         </div>
       </div>
+
+      {notices.map((n) => (
+        <NoticeCard key={n.id} notice={n} onSeen={onNoticeSeen} onAcknowledge={acknowledgeNotice} busy={ackNotice === n.id} />
+      ))}
 
       <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-12">
         <div className="lg:col-span-7">
