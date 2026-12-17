@@ -24,6 +24,7 @@ Employees punch in and out from their phone browser only when they are within **
 12. [Device registration removed (GPS only)](#12-device-registration-removed-gps-only)
 13. [Task Management & Time Tracking](#13-task-management--time-tracking)
 14. [GPS failed: live photo attendance request](#14-gps-failed-live-photo-attendance-request)
+15. [Monthly late punch-in control](#15-monthly-late-punch-in-control)
 
 ---
 
@@ -328,11 +329,13 @@ Forgotten passwords are reset by an administrator (Employees → Password).
 
 ```bash
 npm test            # every suite below
-npm run test:db     # 52 checks on the base migration, then 59 on the full current schema (all migrations, incl. the 3 km radius and photo requests)
+npm run test:db     # 52 checks on the base migration, then 59 on the full current schema (all migrations, incl. the 3 km radius, photo requests and late control)
 npm run test:api    # /api handlers against a mock Supabase
 npm run test:gps    # GPS maths + GPS diagnostics + device-registration removal (in-memory PostgreSQL, PGlite)
 npm run test:tasks  # task management unit tests + full workflow against the real migrations
 npm run test:photo  # GPS-failure photo requests: unit checks + full workflow against the real migrations
+npm run test:late   # monthly late punch-in control: unit checks + full workflow against the real migrations
+npm run test:late:race  # late control on a real PostgreSQL with simultaneous requests (needs: npm i --no-save embedded-postgres pg)
 ```
 
 The database suite covers the geofence and distance, accuracy and freshness checks, duplicate and ordering rules, IST dates, the late flag, RLS isolation (employee vs admin vs anonymous), audited admin corrections, immutable audit rows, settings and holiday auditing, and session revocation.
@@ -475,4 +478,50 @@ When a punch **cannot be verified by GPS**, the front camera opens so the employ
 ### Tests
 ```bash
 npm run test:photo   # 55 unit checks + 97 database checks on the real migrations (PGlite)
+```
+
+---
+
+## 15. Monthly late punch-in control
+
+Every employee may punch in late on **3 different dates per calendar month**. From the **4th late date** of the month, a late Punch In is **not recorded** until an administrator approves it. Everything is decided on the server (`record_punch`), in Asia/Kolkata time.
+
+### The rule
+- Reporting time and grace come from Settings (`work_start_time` 10:00, `late_grace_minutes` 15). A Punch In at or before **10:15** is on time; from **10:16** it is late. Whole minutes are compared, as the app shows them (10:15:59 is still on time).
+- The count is the number of **dates** this month with a late Punch In in attendance. Attendance has one row per employee per day, so repeated attempts on one date never count twice. Approved late days count too.
+- A new month starts at **0 / 3** automatically. Nothing is deleted: the count only looks at the current month, and earlier months stay in the history.
+- Late punches on a weekly off or holiday count like any other day (the same late flag the reports use).
+- The GPS / geofence checks are unchanged and come first: a request is created only for a punch that passed them.
+
+### What the employee sees
+- Late days 1–3: the punch is recorded and a warning is shown (toast + punch card):
+  1. *"You are late today. Please ensure that you report to the office on time. You have 3 late allowances available per month."*
+  2. *"You have already used 2 out of 3 permitted late days this month. Only 1 late allowance remains."*
+  3. *"Final Warning: You have used all 3 permitted late allowances for this month. Any further late arrival will require admin approval before your attendance is recorded."*
+- 4th and later: *"Late Punch-in Approval Required! … Your attendance will only be recorded after approval."* The punch card shows **Approval pending**. Punch Out is still possible: it is checked by GPS as usual and saved with the request.
+- After a refresh, a new login or more attempts the state comes from the server again: still pending, no second request (`LATE_APPROVAL_PENDING`). A GPS-failed photo Punch In is refused as well.
+- Approved / rejected: in-app notification (live, and once more on the next visit if the app was closed). A rejected date shows **Not recorded** with the admin's reason and cannot be requested again.
+- Dashboard card **Late Punch-in Allowance**: used / 3, remaining, month, progress bar, warning at 3/3, pending requests, late-day history, previous months (← →).
+
+### What the administrator sees
+- Admin → **Late Punch-in Approvals** (live count badge + toast for new requests): Employee Name, Employee ID, Office Location, Date, Requested Punch-in Time, Total Late Days Used This Month, Request Status, **Approve / Reject**. Filters: status, month, search.
+- **Approve** records the Punch In at the **original request time** (and the saved Punch Out) with the GPS evidence. The approval time, admin and optional note are stored separately on the request. Approval is refused if the date already has attendance.
+- **Reject** records nothing; the time, admin and optional reason are stored. A request can be decided only once, and an admin cannot decide their own request.
+- Both are in the audit log (`late_punch_request` approve / reject). An approval also creates the normal attendance audit entry. GPS-failed photo requests show *"Late … · beyond allowance"* when they are late.
+
+### Database (`supabase/migrations/20261219000000_late_punch_control.sql`)
+- New table `late_punch_requests`: one row per employee per date (unique), with `late_month` (year + month), `requested_at` (original time), minutes late, late days already used, GPS evidence, saved Punch Out and the decision (`decided_by`, `decided_by_name`, `decided_at`, `decision_reason`). A trigger keeps the employee, date and time fixed, and a decided request final. Employees read their own rows, admins all; nobody writes directly.
+- Functions: `record_punch` (same checks + late control), `submit_attendance_request` (same + late control), `admin_decide_late_request` (admin), `my_late_punch_summary` (employee), `admin_late_punch_requests` (admin), and the rule helpers `is_late_punch_in`, `punch_in_minutes_late`, `late_allowance_per_month`, `late_days_used`. View `late_punch_days`: late history by year / month.
+- The per-employee lock already used by `record_punch` serialises simultaneous punches and approvals, and the unique keys stop duplicates.
+- Existing rows are not changed. The attendance late flag now compares whole minutes (from now on; old rows are not recalculated). `attendance_requests` gains two nullable columns. The audit entity check gains `late_punch_request`.
+
+### Deploy
+1. Run all of `supabase/migrations/20261219000000_late_punch_control.sql` in the Supabase SQL Editor (safe to re-run).
+2. Then deploy the frontend.
+3. Do not re-run older migration files afterwards (for example `20261211000000_…` or `20261218000000_…`): they would put back the previous `record_punch` / `submit_attendance_request` without the late control. If that happens, run this file again.
+
+### Tests
+```bash
+npm run test:late       # 29 unit checks + 126 database checks on the real migrations (PGlite)
+npm run test:late:race  # 19 checks with simultaneous requests on a real PostgreSQL
 ```

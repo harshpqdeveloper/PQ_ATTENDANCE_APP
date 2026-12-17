@@ -182,4 +182,10 @@ export const RESULT_LABELS = {
   NETWORK_INACTIVE: 'Office network disabled',
   WRONG_OFFICE: 'Another office network',
   EMPLOYEE_INACTIVE: 'Account inactive',
+  // Monthly late punch-in control
+  LATE_APPROVAL_REQUIRED: 'Late — sent for approval',
+  LATE_APPROVAL_PENDING: 'Late — approval pending',
+  LATE_REQUEST_REJECTED: 'Late request rejected',
+  LATE_REQUEST_DECIDED: 'Late request already decided',
+  LATE_PUNCH_OUT_SAVED: 'Punch Out saved (late pending)',
 };

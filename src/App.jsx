@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import {
-  BarChart3, CalendarDays, Camera, ClipboardList, Home, LayoutDashboard, ListChecks, ListTodo, MapPinned, Radar, ScrollText, Settings, UserRound, Users,
+  AlarmClock, BarChart3, CalendarDays, Camera, ClipboardList, Home, LayoutDashboard, ListChecks, ListTodo, MapPinned, Radar, ScrollText, Settings, UserRound, Users,
 } from 'lucide-react';
 import { AuthProvider } from './context/AuthContext';
 import { OfficeProvider, useOffice } from './context/OfficeContext';
@@ -10,6 +10,7 @@ import { RequireRole } from './components/RequireRole';
 import { AppShell } from './components/layout/AppShell';
 import { usePendingTaskAlerts } from './hooks/useTaskAlerts';
 import { usePendingPhotoRequests } from './hooks/usePhotoRequestAlerts';
+import { usePendingLateRequests } from './hooks/useLateRequestAlerts';
 import { ErrorState, FullScreenLoader, PageLoader } from './components/ui/Feedback';
 import EmployeeLogin from './pages/auth/EmployeeLogin';
 import AdminLogin from './pages/auth/AdminLogin';
@@ -31,6 +32,7 @@ const AuditLogsPage = lazy(() => import('./pages/admin/AuditLogsPage'));
 const SettingsPage = lazy(() => import('./pages/admin/SettingsPage'));
 const TaskManagementPage = lazy(() => import('./pages/admin/TaskManagementPage'));
 const AttendanceRequestsPage = lazy(() => import('./pages/admin/AttendanceRequestsPage'));
+const LateApprovalsPage = lazy(() => import('./pages/admin/LateApprovalsPage'));
 
 const EMPLOYEE_NAV = [
   { to: '/', label: 'Dashboard', mobileLabel: 'Home', icon: Home, end: true, group: 'Attendance', mobile: true },
@@ -44,6 +46,7 @@ const ADMIN_NAV = [
   { to: '/admin/employees', label: 'Employees', mobileLabel: 'Staff', icon: Users, group: 'Management', mobile: true },
   { to: '/admin/attendance', label: 'Attendance', icon: ClipboardList, group: 'Management', mobile: true },
   { to: '/admin/attendance-requests', label: 'GPS Failed Requests', icon: Camera, group: 'Management', badgeLabel: 'photo attendance requests waiting for approval' },
+  { to: '/admin/late-approvals', label: 'Late Punch-in Approvals', icon: AlarmClock, group: 'Management', badgeLabel: 'late punch-ins waiting for approval' },
   { to: '/admin/tasks', label: 'Task Management', icon: ListChecks, group: 'Management', badgeLabel: 'tasks waiting for approval' },
   { to: '/admin/reports', label: 'Reports', icon: BarChart3, group: 'Insights', mobile: true },
   { to: '/admin/location-logs', label: 'Location Logs', icon: MapPinned, group: 'Insights' },
@@ -66,11 +69,12 @@ function OfficeGate({ children }) {
   return children;
 }
 
-/** Shell + live navigation badges (admin: tasks and photo attendance requests waiting for approval). */
+/** Shell + live navigation badges (admin: tasks, photo attendance requests and late punch-ins waiting for approval). */
 function PortalShell({ role, items, title }) {
   const { pending } = usePendingTaskAlerts({ enabled: role === 'admin' });
   const { pending: photoPending } = usePendingPhotoRequests({ enabled: role === 'admin' });
-  const badges = role === 'admin' ? { '/admin/tasks': pending, '/admin/attendance-requests': photoPending } : undefined;
+  const { pending: latePending } = usePendingLateRequests({ enabled: role === 'admin' });
+  const badges = role === 'admin' ? { '/admin/tasks': pending, '/admin/attendance-requests': photoPending, '/admin/late-approvals': latePending } : undefined;
   return <AppShell items={items} portal={role} title={title} badges={badges} />;
 }
 
@@ -114,6 +118,7 @@ export default function App() {
               <Route path="employees/:employeeId" element={lazyPage(EmployeeDetailPage)} />
               <Route path="attendance" element={lazyPage(AttendancePage)} />
               <Route path="attendance-requests" element={lazyPage(AttendanceRequestsPage)} />
+              <Route path="late-approvals" element={lazyPage(LateApprovalsPage)} />
               <Route path="tasks" element={lazyPage(TaskManagementPage)} />
               <Route path="reports" element={lazyPage(ReportsPage)} />
               <Route path="location-logs" element={lazyPage(LocationLogsPage)} />

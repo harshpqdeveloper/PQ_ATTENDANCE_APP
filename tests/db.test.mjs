@@ -14,6 +14,7 @@ const CHAIN = [
   '20261127000000_pq_attendance', '20261203000000_device_binding', '20261204000000_gps_diagnostics',
   '20261208000000_task_management', '20261209000000_multi_office_desktop', '20261210000000_task_approval_workflow',
   '20261211000000_remove_device_registration', '20261212000000_radius_3km', '20261218000000_photo_attendance_requests',
+  '20261219000000_late_punch_control',
 ];
 const db = new PGlite();
 
@@ -106,8 +107,9 @@ ok(lg.rows[0].ip_address === '203.0.113.9' && lg.rows[0].user_agent === 'TestUA/
 r = await punch(null, 'in', OLAT, OLNG, 10);
 ok(!r.ok && r.code === 'NOT_AUTHENTICATED', 'unauthenticated call rejected', r.code);
 
-// late flag & dates
-let a = await db.query(`select attendance_date, (now() at time zone 'Asia/Kolkata')::date as ist, punch_in_source, is_late, ((punch_in_at at time zone 'Asia/Kolkata')::time > '10:15') as after_grace from public.attendance a join public.employees e on e.id=a.employee_id where e.employee_code='E001'`);
+// late flag & dates (since 20261219000000 the rule uses whole minutes: 10:15:59 is on time)
+const IST_IN = CURRENT ? "date_trunc('minute', punch_in_at at time zone 'Asia/Kolkata')::time" : "(punch_in_at at time zone 'Asia/Kolkata')::time";
+let a = await db.query(`select attendance_date, (now() at time zone 'Asia/Kolkata')::date as ist, punch_in_source, is_late, (${IST_IN} > '10:15') as after_grace from public.attendance a join public.employees e on e.id=a.employee_id where e.employee_code='E001'`);
 ok(String(a.rows[0].attendance_date) === String(a.rows[0].ist), 'attendance_date is Asia/Kolkata date');
 ok(a.rows[0].is_late === a.rows[0].after_grace, 'is_late matches 10:00 + 15 min grace rule', a.rows[0]);
 

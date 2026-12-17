@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Building2, CalendarHeart, Camera, ClipboardList, Network, ScrollText, Smartphone, UserRound } from 'lucide-react';
+import { AlarmClock, ArrowRight, Building2, CalendarHeart, Camera, ClipboardList, Network, ScrollText, Smartphone, UserRound } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useOffice } from '../../context/OfficeContext';
 import { useEmployees } from '../../hooks/useEmployees';
@@ -20,6 +20,7 @@ const ENTITY = {
   office: { label: 'Office', icon: Building2, cls: 'bg-teal-50 text-teal-600 ring-teal-100' },
   office_network: { label: 'Office network', icon: Network, cls: 'bg-indigo-50 text-indigo-600 ring-indigo-100' },
   attendance_request: { label: 'Photo attendance request', icon: Camera, cls: 'bg-amber-50 text-amber-600 ring-amber-100' },
+  late_punch_request: { label: 'Late punch-in request', icon: AlarmClock, cls: 'bg-rose-50 text-rose-600 ring-rose-100' },
 };
 const IGNORED_KEYS = new Set(['updated_at', 'created_at', 'id', 'corrected_at', 'corrected_by', 'correction_reason', 'is_corrected', 'updated_by', 'user_id', 'employee_id', 'created_by', 'office_id', 'registered_office_id', 'decided_by', 'attendance_id']);
 const LABELS = {
@@ -134,6 +135,7 @@ export default function AuditLogsPage() {
             <option value="office">Offices</option>
             <option value="office_network">Office networks</option>
             <option value="attendance_request">Photo attendance requests</option>
+            <option value="late_punch_request">Late punch-in requests</option>
           </Select>
         </div>
         {from > to && <Alert tone="warning" className="mx-4 mb-4 sm:mx-5">“From” must be before “To”.</Alert>}

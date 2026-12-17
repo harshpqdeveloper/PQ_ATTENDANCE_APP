@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlarmClock, ArrowRight, CalendarCheck2, CalendarX2, Camera, CheckCircle2, ChevronDown, Clock3, ExternalLink, Fingerprint, Hourglass,
+  AlarmClock, ArrowRight, Ban, CalendarCheck2, CalendarX2, Camera, CheckCircle2, ChevronDown, Clock3, ExternalLink, Fingerprint, Hourglass,
   Loader2, LocateFixed, LogIn, LogOut, MapPinOff, Navigation, PartyPopper, RefreshCw, ShieldAlert, ShieldCheck,
   Timer, TriangleAlert,
 } from 'lucide-react';
@@ -21,6 +21,7 @@ import { GeofenceRadar } from '../../components/attendance/GeofenceRadar';
 import { LocationHelp } from '../../components/attendance/LocationHelp';
 import { PhotoAttendanceModal } from '../../components/attendance/PhotoAttendanceModal';
 import { PhotoRequestsCard } from '../../components/attendance/PhotoRequestsCard';
+import { LateAllowanceCard } from '../../components/attendance/LateAllowanceCard';
 import { DayRow } from '../../components/attendance/StatusBadges';
 import { buildMonthDays, dayStatus, holidayMapOf, joinDateKey, liveWorkMinutes, summarizeDays } from '../../lib/attendance';
 import {
@@ -34,7 +35,10 @@ import {
   fallbackReasonForGeoError, fallbackReasonForReading, fallbackReasonForServer, GPS_FAILURE_MESSAGE, gpsEvidence, photoRequestState,
 } from '../../lib/photoAttendance';
 import {
-  addDays, formatClockTime, formatDuration, formatLongDate, formatTime, greetingFor, monthLabel, monthRange,
+  APPROVAL_REQUIRED_TITLE, decisionText, isLateCode, lateRequestState, takeUnseenDecisions,
+} from '../../lib/latePunch';
+import {
+  addDays, formatClockTime, formatDateKey, formatDuration, formatLongDate, formatTime, greetingFor, monthLabel, monthRange,
 } from '../../lib/time';
 
 const toMinutes = (hhmm) => {
@@ -220,6 +224,8 @@ const PUNCH_STYLES = {
   out: { label: 'Punch Out', sub: 'Tap to end your day', grad: 'from-rose-400 via-rose-500 to-rose-600', ring: '#fb7185', glow: 'shadow-[0_20px_50px_-12px_rgb(244_63_94/0.7)]', icon: Fingerprint },
   done: { label: 'Day complete', sub: 'See you tomorrow', grad: 'from-brand-400 via-brand-500 to-brand-600', ring: '#3fc3bf', glow: 'shadow-[0_20px_50px_-12px_rgb(43_176_174/0.7)]', icon: CheckCircle2 },
   pending: { label: 'Awaiting approval', sub: 'Photo request sent', grad: 'from-amber-400 via-amber-500 to-amber-600', ring: '#fbbf24', glow: 'shadow-[0_20px_50px_-12px_rgb(245_158_11/0.7)]', icon: Hourglass },
+  lateWait: { label: 'Awaiting approval', sub: 'Late punch-in request sent', grad: 'from-amber-400 via-amber-500 to-amber-600', ring: '#fbbf24', glow: 'shadow-[0_20px_50px_-12px_rgb(245_158_11/0.7)]', icon: Hourglass },
+  blocked: { label: 'Not recorded', sub: 'Late request rejected', grad: 'from-slate-400 via-slate-500 to-slate-600', ring: '#94a3b8', glow: 'shadow-[0_20px_50px_-12px_rgb(100_116_139/0.6)]', icon: Ban },
 };
 
 function PunchButton({ mode, loading, disabled, progress, onClick, statusText }) {
@@ -227,7 +233,7 @@ function PunchButton({ mode, loading, disabled, progress, onClick, statusText })
   const Icon = s.icon;
   const r = 94;
   const circumference = 2 * Math.PI * r;
-  const finished = mode === 'done' || mode === 'pending';
+  const finished = mode === 'done' || mode === 'pending' || mode === 'lateWait' || mode === 'blocked';
   const active = !disabled && !loading && !finished;
   return (
     <div className="relative mx-auto flex size-[216px] items-center justify-center sm:size-[236px]">
@@ -263,24 +269,32 @@ function PunchButton({ mode, loading, disabled, progress, onClick, statusText })
 }
 
 // ── Cards ─────────────────────────────────────────────────────────────────
-function HeroCard({ record, settings, loc, punching, check, permission, onPunch, lastResult, todayInfo, photo, onPhoto }) {
+function HeroCard({ record, settings, loc, punching, check, permission, onPunch, lastResult, todayInfo, photo, onPhoto, late }) {
   const now = useNow(30000);
   const punchedIn = Boolean(record?.punch_in_at);
   const punchedOut = Boolean(record?.punch_out_at);
   const gpsBlocked = loc.key === 'denied' || loc.key === 'unsupported';
   // A pending photo request counts as "sent": the next step waits for the administrator.
-  const mode = photo.awaitingOut ? 'pending' : !punchedIn && !photo.awaitingIn ? 'in' : !punchedOut ? 'out' : 'done';
+  // A late punch-in beyond the monthly allowance waits for the administrator the same way.
+  const mode = photo.awaitingOut ? 'pending'
+    : late.punchOutSaved ? 'lateWait'
+      : late.rejectedToday ? 'blocked'
+        : !punchedIn && !photo.awaitingIn && !late.awaitingIn ? 'in' : !punchedOut ? 'out' : 'done';
   const shiftMinutes = Math.max(60, toMinutes(settings?.work_end_time) - toMinutes(settings?.work_start_time));
   const worked = liveWorkMinutes(record, now) ?? 0;
 
-  const status = photo.awaitingOut || photo.awaitingIn
+  const status = photo.awaitingOut || photo.awaitingIn || late.awaitingIn
     ? { label: 'Approval pending', tone: 'glass' }
+    : late.rejectedToday ? { label: 'Not recorded', tone: 'glass' }
     : !punchedIn ? { label: 'Not punched in', tone: 'glass' } : !punchedOut ? { label: 'Working', tone: 'glass' } : { label: 'Completed', tone: 'glass' };
 
   let helper;
   if (punching && check) helper = <CheckStatus check={check} settings={settings} permission={permission} />;
   else if (mode === 'done') helper = <>Attendance for today is complete. Total working time: <b className="text-white">{formatDuration(record.work_minutes)}</b>.</>;
   else if (mode === 'pending') helper = 'Your Punch Out photo request was sent. The administrator will review it.';
+  else if (mode === 'lateWait') helper = 'Your late punch-in and your Punch Out are waiting for administrator approval. Attendance is recorded only after approval.';
+  else if (mode === 'blocked') helper = <>Your late punch-in request for today was <b className="text-white">rejected</b>{late.rejectedToday.decided_by_name ? ` by ${late.rejectedToday.decided_by_name}` : ''}. No attendance is recorded for today.{late.rejectedToday.decision_reason ? ` Reason: ${late.rejectedToday.decision_reason}` : ''}</>;
+  else if (late.awaitingIn) helper = <>Your late punch-in request is <b className="text-white">waiting for administrator approval</b>. Attendance is recorded only after approval. When you leave, tap Punch Out — it is saved with the request.</>;
   else if (photo.awaitingIn) helper = <>Your Punch In photo request is <b className="text-white">waiting for administrator approval</b>. When you leave, tap Punch Out — it is sent as a photo request too.</>;
   else if (gpsBlocked) helper = 'Location access is off. Turn it on to punch with GPS — or tap the button to send a live photo for administrator approval.';
   else if (loc.key === 'ready') helper = <>You’re inside the office radius · <b className="text-white">{formatDistance(loc.distance)}</b> from office · ±{Math.round(loc.accuracy)} m</>;
@@ -337,7 +351,31 @@ function HeroCard({ record, settings, loc, punching, check, permission, onPunch,
         </div>
       )}
 
-      {lastResult && !lastResult.ok && !lastResult.photo && (
+      {lastResult?.ok && lastResult.late?.warning && (
+        <div role="status" className={`relative mt-4 flex items-start gap-2.5 rounded-2xl px-4 py-3 text-[13px] ring-1 ${lastResult.late.used >= lastResult.late.allowance ? 'bg-rose-500/15 text-rose-50 ring-rose-300/30' : 'bg-amber-400/15 text-amber-50 ring-amber-300/30'}`}>
+          <AlarmClock className={`mt-0.5 size-4 shrink-0 ${lastResult.late.used >= lastResult.late.allowance ? 'text-rose-300' : 'text-amber-300'}`} />
+          <div>
+            <p className="font-semibold text-white">Late punch-in · {Math.min(lastResult.late.used, lastResult.late.allowance)} of {lastResult.late.allowance} late days used this month</p>
+            <p className="mt-0.5">{lastResult.late.warning}</p>
+          </div>
+        </div>
+      )}
+
+      {lastResult && ['LATE_APPROVAL_REQUIRED', 'LATE_APPROVAL_PENDING', 'LATE_PUNCH_OUT_SAVED'].includes(lastResult.code) && (
+        <div role="alert" className="relative mt-4 flex items-start gap-2.5 rounded-2xl bg-amber-400/15 px-4 py-3 text-[13px] text-amber-50 ring-1 ring-amber-300/30">
+          <Hourglass className="mt-0.5 size-4 shrink-0 text-amber-300" />
+          <div>
+            <p className="font-semibold text-white">
+              {lastResult.code === 'LATE_APPROVAL_REQUIRED' ? APPROVAL_REQUIRED_TITLE : lastResult.code === 'LATE_PUNCH_OUT_SAVED' ? 'Punch Out saved' : 'Waiting for approval'}
+            </p>
+            {String(lastResult.message ?? '').split(/\n\n+/).filter((p) => p && p !== APPROVAL_REQUIRED_TITLE).map((p) => (
+              <p key={p} className="mt-1">{p}</p>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {lastResult && !lastResult.ok && !lastResult.photo && !['LATE_APPROVAL_REQUIRED', 'LATE_APPROVAL_PENDING', 'LATE_PUNCH_OUT_SAVED'].includes(lastResult.code) && (
         <div role="alert" className="relative mt-4 flex items-start gap-2.5 rounded-2xl bg-rose-500/15 px-4 py-3 text-[13px] text-rose-100 ring-1 ring-rose-300/30">
           <MapPinOff className="mt-0.5 size-4 shrink-0 text-rose-300" />
           <div>
@@ -349,8 +387,8 @@ function HeroCard({ record, settings, loc, punching, check, permission, onPunch,
 
       <div className="relative mt-6 grid grid-cols-3 gap-2 sm:gap-3">
         {[
-          { label: 'Punch In', icon: LogIn, value: formatTime(record?.punch_in_at ?? photo.pendingIn?.requested_at), note: photo.awaitingIn ? 'Awaiting approval' : record?.is_late ? 'Late' : null },
-          { label: 'Punch Out', icon: LogOut, value: formatTime(record?.punch_out_at ?? (photo.awaitingOut ? photo.pendingOut.requested_at : null)), note: photo.awaitingOut ? 'Awaiting approval' : null },
+          { label: 'Punch In', icon: LogIn, value: formatTime(record?.punch_in_at ?? photo.pendingIn?.requested_at ?? late.pending?.requested_at), note: photo.awaitingIn || late.awaitingIn ? 'Awaiting approval' : late.rejectedToday ? 'Rejected' : record?.is_late ? 'Late' : null },
+          { label: 'Punch Out', icon: LogOut, value: formatTime(record?.punch_out_at ?? (photo.awaitingOut ? photo.pendingOut.requested_at : late.pending?.punch_out_at ?? null)), note: photo.awaitingOut || late.punchOutSaved ? 'Awaiting approval' : null },
           { label: 'Worked', icon: Timer, value: <LiveWorked record={record} /> },
         ].map((t) => (
           <div key={t.label} className="rounded-2xl bg-white/[0.07] px-3 py-3 ring-1 ring-white/10 sm:px-4">
@@ -611,6 +649,7 @@ export default function EmployeeDashboard() {
   const [verifiedPos, setVerifiedPos] = useState(null); // reading accepted by the server
   const [requests, setRequests] = useState([]); // photo attendance requests (GPS-failed fallback)
   const [photoFlow, setPhotoFlow] = useState(null); // open camera: { action, reason, detail, evidence, key }
+  const [lateSummary, setLateSummary] = useState(null); // monthly late punch-in allowance (server)
 
   const load = useCallback(async () => {
     const { start, end } = monthRange(monthKey);
@@ -672,13 +711,44 @@ export default function EmployeeDashboard() {
     };
   }, [employee.id, loadRequests, load]);
 
+  // Monthly late punch-in allowance + late punch-in requests (server-side rule).
+  // Optional like the photo requests: the dashboard works without it. A decision
+  // (approved / rejected) is shown once per device, also when it was made offline.
+  const loadLate = useCallback(async () => {
+    const { data, error: err } = await supabase.rpc('my_late_punch_summary');
+    if (err || !data) return;
+    setLateSummary(data);
+    for (const r of takeUnseenDecisions(employee.id, data.requests).slice(0, 3)) {
+      const n = decisionText(r, formatDateKey, formatTime);
+      toast[n.tone](n.message, { title: n.title, duration: 12000 });
+    }
+  }, [employee.id, toast]);
+
+  useEffect(() => {
+    loadLate();
+  }, [loadLate]);
+
+  useEffect(() => {
+    const channel = supabase
+      .channel(`late-requests-${Math.random().toString(36).slice(2, 8)}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'late_punch_requests', filter: `employee_id=eq.${employee.id}` }, (payload) => {
+        loadLate();
+        if (payload.new?.status === 'approved') load().catch(() => {});
+      })
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [employee.id, loadLate, load]);
+
   // Fallback while a request is pending: check again every minute and when the app comes back.
-  const hasPending = requests.some((r) => r.status === 'pending');
+  const hasPending = requests.some((r) => r.status === 'pending') || (lateSummary?.pending ?? 0) > 0;
   useEffect(() => {
     if (!hasPending) return undefined;
     const refresh = () => {
       if (document.visibilityState !== 'visible') return;
       loadRequests();
+      loadLate();
       load().catch(() => {});
     };
     const timer = setInterval(refresh, 60000);
@@ -687,13 +757,16 @@ export default function EmployeeDashboard() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [hasPending, loadRequests, load]);
+  }, [hasPending, loadRequests, loadLate, load]);
 
   const todayRecord = records.find((r) => r.attendance_date === today) ?? null;
   const photo = photoRequestState(todayRecord, requests, today);
+  const late = lateRequestState(todayRecord, lateSummary, today);
 
   // Live tracking runs while a punch is still due today and ends once the day is complete.
-  const geo = useGeolocation({ autoStart: status !== 'error' && !todayRecord?.punch_out_at && !photo.awaitingOut });
+  const geo = useGeolocation({
+    autoStart: status !== 'error' && !todayRecord?.punch_out_at && !photo.awaitingOut && !late.punchOutSaved && !late.rejectedToday,
+  });
   const loc = useLocationState(geo, settings, verifiedPos);
 
   /**
@@ -781,8 +854,30 @@ export default function EmployeeDashboard() {
           action === 'in'
             ? `Punched in at ${formatTime(row.punch_in_at)} · ${formatDistance(data.distance_m)} from office`
             : `Punched out at ${formatTime(row.punch_out_at)} · Worked ${formatDuration(row.work_minutes)}`,
-          { title: data.message },
+          { title: action === 'in' && data.late ? 'Punch In recorded (late)' : data.message },
         );
+        if (data.late?.warning) {
+          const final = data.late.used >= data.late.allowance;
+          toast[final ? 'error' : 'warning'](data.late.warning, {
+            title: `Late punch-in · ${Math.min(data.late.used, data.late.allowance)}/${data.late.allowance} used this month`,
+            duration: 15000,
+          });
+        }
+        if (action === 'in') loadLate();
+      } else if (isLateCode(data?.code)) {
+        // Late control (server): the 4th+ late date of the month waits for the administrator.
+        recorded = data.code === 'LATE_PUNCH_OUT_SAVED';
+        if (recorded) setVerifiedPos(pos);
+        loadLate();
+        if (data.code === 'LATE_APPROVAL_REQUIRED') {
+          toast.warning(String(data.message).split(/\n\n+/).slice(1).join(' '), { title: APPROVAL_REQUIRED_TITLE, duration: 15000 });
+        } else if (data.code === 'LATE_APPROVAL_PENDING') {
+          toast.warning(data.message, { title: 'Waiting for approval' });
+        } else if (data.code === 'LATE_PUNCH_OUT_SAVED') {
+          toast.success(data.message, { title: 'Punch Out saved' });
+        } else {
+          toast.error(data.message, { title: 'Attendance not recorded' });
+        }
       } else {
         // The server could not complete the geofence check (accuracy / age / invalid reading):
         // photo fallback. OUTSIDE_RADIUS and the other refusals stay as they are.
@@ -886,11 +981,13 @@ export default function EmployeeDashboard() {
             todayInfo={todayInfo}
             photo={photo}
             onPhoto={() => lastResult?.photo && setPhotoFlow({ ...lastResult.photo, key: Date.now() })}
+            late={late}
           />
         </div>
         <div className="space-y-5 sm:space-y-6 lg:col-span-5">
           <LocationCard geo={geo} settings={settings} loc={loc} />
           <ShiftCard record={todayRecord} settings={settings} />
+          <LateAllowanceCard current={lateSummary} />
           <PhotoRequestsCard requests={requests} />
         </div>
       </div>
@@ -951,8 +1048,8 @@ export default function EmployeeDashboard() {
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200/60">
             <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Punched in</p>
-            <p className="mt-1 font-display text-xl font-extrabold text-navy-950 tabular-nums">{formatTime(todayRecord?.punch_in_at ?? photo.pendingIn?.requested_at)}</p>
-            {photo.awaitingIn && <p className="text-[11px] font-semibold text-amber-600">Awaiting approval</p>}
+            <p className="mt-1 font-display text-xl font-extrabold text-navy-950 tabular-nums">{formatTime(todayRecord?.punch_in_at ?? photo.pendingIn?.requested_at ?? late.pending?.requested_at)}</p>
+            {(photo.awaitingIn || late.awaitingIn) && <p className="text-[11px] font-semibold text-amber-600">Awaiting approval</p>}
           </div>
           <div className="rounded-2xl bg-brand-50 p-4 ring-1 ring-brand-100">
             <p className="text-[11px] font-semibold tracking-wide text-brand-700 uppercase">Worked so far</p>
@@ -962,6 +1059,10 @@ export default function EmployeeDashboard() {
         {photo.awaitingIn ? (
           <Alert tone="warning" icon={Camera} className="mt-4">
             Your Punch In is still waiting for administrator approval, so Punch Out is sent as a live photo request too.
+          </Alert>
+        ) : late.awaitingIn ? (
+          <Alert tone="warning" icon={Hourglass} className="mt-4">
+            Your late punch-in is still waiting for administrator approval. Your Punch Out is checked by GPS as usual and saved with the request.
           </Alert>
         ) : loc.key !== 'ready' && loc.key !== 'locating' && (
           <Alert tone="warning" icon={TriangleAlert} className="mt-4">

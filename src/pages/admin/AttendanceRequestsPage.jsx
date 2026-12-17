@@ -14,6 +14,7 @@ import { errorMessage } from '../../lib/errors';
 import { formatDistance, mapsUrl } from '../../lib/geo';
 import { detectPlatform } from '../../lib/locationHelp';
 import { actionLabel, failureReasonLabel, gpsCheck, requestStatus } from '../../lib/photoAttendance';
+import { formatLateBy, LATE_ALLOWANCE } from '../../lib/latePunch';
 import { formatDateKey, formatDateTime, formatTime } from '../../lib/time';
 
 // ── Photos: fetched one by one through get_attendance_request_photo (admin or owner only) ──
@@ -181,6 +182,14 @@ function ReviewModal({ request: r, onClose, onDecided }) {
             <Row label="Employee ID"><span className="font-mono">{r.employee_code}</span></Row>
             <Row label="Request">{actionLabel(r.action)} · {formatDateKey(r.attendance_date)}</Row>
             <Row label="Sent at">{formatDateTime(r.requested_at)}</Row>
+            {r.late_minutes != null && (
+              <Row label="Late punch-in">
+                <span className={r.late_days_before >= LATE_ALLOWANCE ? 'text-rose-600' : 'text-amber-700'}>
+                  {formatLateBy(r.late_minutes)} late · {Math.min(r.late_days_before, LATE_ALLOWANCE)}/{LATE_ALLOWANCE} late days already used
+                  {r.late_days_before >= LATE_ALLOWANCE ? ' — beyond the monthly allowance' : ''}
+                </span>
+              </Row>
+            )}
             <Row label="Status"><Badge tone={st.tone}>{st.label}</Badge></Row>
           </Section>
 
@@ -359,6 +368,11 @@ export default function AttendanceRequestsPage() {
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <GpsBadge code={r.gps_check} />
+                    {r.late_minutes != null && (
+                      <Badge tone={r.late_days_before >= LATE_ALLOWANCE ? 'red' : 'amber'}>
+                        Late {formatLateBy(r.late_minutes)}{r.late_days_before >= LATE_ALLOWANCE ? ' · beyond allowance' : ''}
+                      </Badge>
+                    )}
                     {r.accuracy_m != null && <Badge tone="slate">±{Math.round(r.accuracy_m)} m</Badge>}
                     {r.distance_m != null && <Badge tone="slate">{formatDistance(r.distance_m)} away</Badge>}
                   </div>
