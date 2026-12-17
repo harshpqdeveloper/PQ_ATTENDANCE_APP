@@ -2,7 +2,8 @@
 // "Important Attendance Notice!" when all late punch-in allowances of the
 // month are used. Shown on the employee dashboard until the employee taps
 // "I understand"; the server records when it was first seen and acknowledged.
-// No imports, so plain Node can test this file.
+// Only imports plain helpers, so Node can test this file.
+import { allowanceView, onTimeUntil } from './latePunch.js';
 
 /** Paragraphs of a notice message (separated by a blank line). */
 export function noticeParagraphs(message) {
@@ -43,3 +44,30 @@ export function deliveryCounts(rows) {
 export const NOTICE_KIND_LABEL = {
   late_allowance_used: 'All late punch-in allowances used',
 };
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** "2026-12-01" → "December". */
+export function monthName(monthDate) {
+  return MONTHS[Number(String(monthDate ?? '').slice(5, 7)) - 1] ?? '';
+}
+
+/**
+ * Small box at the top of the employee dashboard. It stays all month while
+ * every late punch-in allowance of the current month is used (from
+ * my_late_punch_summary). While the one-time "all late allowances used"
+ * notice is not acknowledged yet, the big notice card is shown instead; after
+ * "I understand" this box takes its place. Returns null when there is nothing to show.
+ */
+export function lateLimitBanner(summary, notices) {
+  if (noticeList(notices).some((n) => n.kind === 'late_allowance_used' && !n.acknowledged_at)) return null;
+  if (!summary || summary.is_current_month === false) return null;
+  const view = allowanceView(summary);
+  if (!view.exhausted) return null;
+  return {
+    title: 'Late punch-in limit reached',
+    lead: `You have already used all ${view.allowance} permitted late punch-in allowances for ${monthName(summary.month)}.`,
+    hint: `Punch in by ${onTimeUntil(summary.work_start_time, summary.late_grace_minutes)}. Your next late punch-in needs admin approval.`,
+    count: `${view.counted}/${view.allowance}`,
+  };
+}

@@ -523,6 +523,7 @@ Every employee may punch in late on **3 different dates per calendar month**. Fr
 ### One-time notice: all late allowances used (`supabase/migrations/20261220000000_late_allowance_notice.sql`)
 - When the file is run (during December 2026), every employee who already has **3 or more late dates in December** gets one in-app notice, *"Important Attendance Notice! You have already used all 3 permitted late punch-in allowances for December. …"*. The count is the same as the late control's (`late_days_used`). Employees with fewer late dates get nothing. Attendance is not changed.
 - The notice is shown at the top of the employee dashboard (plus a toast the first time) until the employee taps **I understand**. The server records **seen** (first shown on the dashboard) and **acknowledged**.
+- After that, a small red box **Late punch-in limit reached · 3/3** stays at the top of the dashboard for the rest of the month (it cannot be closed): *"You have already used all 3 permitted late punch-in allowances for December. Punch in by 10:15 AM. Your next late punch-in needs admin approval."* It comes from the late summary, so every employee at 3/3 sees it, also without a notice, and it disappears by itself when a new month starts.
 - New table `employee_notices`: one notice per employee, kind and month (unique), so it is never sent twice, also when the file is run again. Text and recipient cannot be changed; seen / acknowledged times are kept once set. Employees read their own notices, admins all; nobody writes directly.
 - Functions: `my_notices`, `mark_my_notice_seen`, `acknowledge_my_notice` (employee), `admin_employee_notices` (admin). Sending (`send_late_allowance_notices`) is only possible from the SQL Editor, and only during that month.
 - Admin → **Late Punch-in Approvals** → card **Late allowance notices**: who got it, late days, sent / seen / acknowledged times.
@@ -530,6 +531,6 @@ Every employee may punch in late on **3 different dates per calendar month**. Fr
 
 ### Tests
 ```bash
-npm run test:late       # late control: 29 unit + 126 database checks; notice: 14 unit + 80 database checks (PGlite)
+npm run test:late       # late control: 29 unit + 126 database checks; notice: 23 unit + 80 database checks (PGlite)
 npm run test:late:race  # 19 checks with simultaneous requests on a real PostgreSQL
 ```

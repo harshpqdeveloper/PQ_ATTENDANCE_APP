@@ -23,6 +23,7 @@ import { PhotoAttendanceModal } from '../../components/attendance/PhotoAttendanc
 import { PhotoRequestsCard } from '../../components/attendance/PhotoRequestsCard';
 import { LateAllowanceCard } from '../../components/attendance/LateAllowanceCard';
 import { NoticeCard } from '../../components/attendance/NoticeCard';
+import { LateLimitBanner } from '../../components/attendance/LateLimitBanner';
 import { DayRow } from '../../components/attendance/StatusBadges';
 import { buildMonthDays, dayStatus, holidayMapOf, joinDateKey, liveWorkMinutes, summarizeDays } from '../../lib/attendance';
 import {
@@ -38,7 +39,7 @@ import {
 import {
   APPROVAL_REQUIRED_TITLE, decisionText, isLateCode, lateRequestState, takeUnseenDecisions,
 } from '../../lib/latePunch';
-import { noticeList, noticeToast } from '../../lib/notices';
+import { lateLimitBanner, noticeList, noticeToast } from '../../lib/notices';
 import {
   addDays, formatClockTime, formatDateKey, formatDuration, formatLongDate, formatTime, greetingFor, monthLabel, monthRange,
 } from '../../lib/time';
@@ -808,6 +809,7 @@ export default function EmployeeDashboard() {
   const todayRecord = records.find((r) => r.attendance_date === today) ?? null;
   const photo = photoRequestState(todayRecord, requests, today);
   const late = lateRequestState(todayRecord, lateSummary, today);
+  const lateBanner = lateLimitBanner(lateSummary, notices); // after the notice card: stays all month at 3/3
 
   // Live tracking runs while a punch is still due today and ends once the day is complete.
   const geo = useGeolocation({
@@ -1016,6 +1018,7 @@ export default function EmployeeDashboard() {
       {notices.map((n) => (
         <NoticeCard key={n.id} notice={n} onSeen={onNoticeSeen} onAcknowledge={acknowledgeNotice} busy={ackNotice === n.id} />
       ))}
+      {lateBanner && <LateLimitBanner banner={lateBanner} />}
 
       <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-12">
         <div className="lg:col-span-7">
